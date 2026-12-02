@@ -3571,6 +3571,25 @@ local function SetTab(f, i)
   end
 end
 
+-- Esc stänger fönstret. (Inte via UISpecialFrames: det smittar spelets egen
+-- Esc-hantering så att t.ex. ClearTarget blockeras – "has been blocked"-rutan.)
+local function EscCloses(f)
+  f:EnableKeyboard(true)
+  if not InCombatLockdown() then f:SetPropagateKeyboardInput(true) end
+  f:SetScript("OnKeyDown", function(self, key)
+    if InCombatLockdown() then return end
+    if key == "ESCAPE" then
+      self:SetPropagateKeyboardInput(false)
+      self:Hide()
+    else
+      self:SetPropagateKeyboardInput(true)
+    end
+  end)
+  f:HookScript("OnHide", function(self)
+    if not InCombatLockdown() then self:SetPropagateKeyboardInput(true) end
+  end)
+end
+
 local function CreateWindow()
   local f = CreateFrame("Frame", "FightLogFrame", UIParent, "BackdropTemplate")
   f:SetSize(W + 48, 540)
@@ -3585,7 +3604,7 @@ local function CreateWindow()
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving)
   f:SetScript("OnDragStop", f.StopMovingOrSizing)
-  tinsert(UISpecialFrames, "FightLogFrame")
+  EscCloses(f)
 
   -- titelrad
   local bar = f:CreateTexture(nil, "BACKGROUND", nil, 1)

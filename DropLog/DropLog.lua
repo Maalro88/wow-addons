@@ -1265,6 +1265,25 @@ local function BuildText(filter)
   return table.concat(out, "\n")
 end
 
+-- Esc stänger fönstret. (Inte via UISpecialFrames: det smittar spelets egen
+-- Esc-hantering så att t.ex. ClearTarget blockeras – "has been blocked"-rutan.)
+local function EscCloses(f)
+  f:EnableKeyboard(true)
+  if not InCombatLockdown() then f:SetPropagateKeyboardInput(true) end
+  f:SetScript("OnKeyDown", function(self, key)
+    if InCombatLockdown() then return end
+    if key == "ESCAPE" then
+      self:SetPropagateKeyboardInput(false)
+      self:Hide()
+    else
+      self:SetPropagateKeyboardInput(true)
+    end
+  end)
+  f:HookScript("OnHide", function(self)
+    if not InCombatLockdown() then self:SetPropagateKeyboardInput(true) end
+  end)
+end
+
 local function CreateWindow()
   local f = CreateFrame("Frame", "DropLogFrame", UIParent, "BasicFrameTemplateWithInset")
   f:SetSize(680, 480)
@@ -1275,7 +1294,7 @@ local function CreateWindow()
   f:SetScript("OnDragStart", f.StartMoving)
   f:SetScript("OnDragStop", f.StopMovingOrSizing)
   f:SetFrameStrata("HIGH")
-  tinsert(UISpecialFrames, "DropLogFrame")  -- Esc stänger
+  EscCloses(f)
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   title:SetPoint("TOP", 0, -5)
@@ -2149,6 +2168,8 @@ ev:SetScript("OnEvent", function(self, event, ...)
     C_Timer.NewTicker(0.5, TickBagHighlights)
     C_Timer.NewTicker(0.5, function() DL.RefreshLocks() end)   -- lås-märken när väskor öppnas
     self:RegisterEvent("MERCHANT_SHOW")
+    self:RegisterEvent("ADDON_ACTION_BLOCKED")
+    self:RegisterEvent("ADDON_ACTION_FORBIDDEN")
     self:RegisterEvent("MERCHANT_CLOSED")
     C_Timer.NewTicker(1, SessionTick)
     SessionOnLogin()
@@ -2169,6 +2190,14 @@ ev:SetScript("OnEvent", function(self, event, ...)
     DL.SetMerchantOpen(true)
   elseif event == "MERCHANT_CLOSED" then
     DL.SetMerchantOpen(false)
+  elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+    -- Felsökning: vad spelet stoppade (visas i chatten och sparas)
+    local addon, func = ...
+    if addon == ADDON then
+      db.lastBlocked = { func = tostring(func), t = date("%Y-%m-%d %H:%M"), combat = InCombatLockdown() }
+      Print("|cffff5555Blockerat:|r " .. tostring(func) .. (InCombatLockdown() and " (i strid)" or "") ..
+        " - skicka den har raden till Claude.")
+    end
   elseif event == "LOOT_CLOSED" then
     lootHandled = false
   elseif event == "UNIT_SPELLCAST_SENT" then

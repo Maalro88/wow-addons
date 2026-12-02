@@ -128,6 +128,25 @@ local function ShowPage(i)
   frame.next:SetText(i < #PAGES and "Nästa »" or "Stäng")
 end
 
+-- Esc stänger fönstret. (Inte via UISpecialFrames: det smittar spelets egen
+-- Esc-hantering så att t.ex. ClearTarget blockeras – "has been blocked"-rutan.)
+local function EscCloses(f)
+  f:EnableKeyboard(true)
+  if not InCombatLockdown() then f:SetPropagateKeyboardInput(true) end
+  f:SetScript("OnKeyDown", function(self, key)
+    if InCombatLockdown() then return end
+    if key == "ESCAPE" then
+      self:SetPropagateKeyboardInput(false)
+      self:Hide()
+    else
+      self:SetPropagateKeyboardInput(true)
+    end
+  end)
+  f:HookScript("OnHide", function(self)
+    if not InCombatLockdown() then self:SetPropagateKeyboardInput(true) end
+  end)
+end
+
 local function Create()
   local f = CreateFrame("Frame", "DropLogGuide", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
   f:SetSize(W, H)
@@ -144,7 +163,7 @@ local function Create()
     f:SetBackdropColor(0.06, 0.06, 0.08, 0.96)
     f:SetBackdropBorderColor(0.3, 0.3, 0.35, 1)
   end
-  tinsert(UISpecialFrames, "DropLogGuide")   -- Esc stänger
+  EscCloses(f)
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 14, -12)
