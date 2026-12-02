@@ -1075,6 +1075,23 @@ local function OwnPart(own, itemID)
   return string.format(" |cff999999· du %s (%d/%d)|r", Pct(rec and rec.n or 0, d), rec and rec.n or 0, d)
 end
 
+-- Delad data: droprate och värde räknas på allas kills, men antal kills och
+-- drops visas bara för dina egna – ingen ser hur mycket någon annan dödat.
+local function KillText(own, all, verb)
+  verb = verb or "dödat"
+  local mine = own and Denom(own) or 0
+  local shared = all.players > (own and 1 or 0)
+  if mine > 0 and shared then return string.format("du har %s %d · droprate från delad data", verb, mine) end
+  if mine > 0 then return string.format("du har %s %d", verb, mine) end
+  return "droprate från delad data"
+end
+
+-- "(3)" = hur många gånger DU fått saken (andras antal visas inte)
+local function OwnCount(own, itemID)
+  local rec = own and own.items[itemID]
+  return rec and rec.n > 0 and string.format(" |cff999999(%d)|r", rec.n) or ""
+end
+
 ------------------------------------------------------------------------
 -- Tooltips
 ------------------------------------------------------------------------
@@ -1092,8 +1109,7 @@ local function AddUnitLines(tt, unit)
   local own, all = Stats(key)
   if all.players == 0 then return end
   local d = Denom(all)
-  local who = all.players > 1 and string.format(" (%d spelare)", all.players) or ""
-  tt:AddLine(string.format("|cff66ccffDropLog:|r %d dödade%s", d, who))
+  tt:AddLine("|cff66ccffDropLog:|r " .. KillText(own, all))
   local value, coins = ValuePer(all)
   if value > 0 then
     tt:AddLine(string.format("  Värde ≈ %s per kill |cff999999(varav pengar %s)|r", Money(value), Money(coins)), 1, 0.82, 0)
@@ -1107,7 +1123,7 @@ local function AddUnitLines(tt, unit)
     -- Kort läge: 6 vanligaste
     for i = 1, math.min(6, #list) do
       local e = list[i]
-      tt:AddDoubleLine("  " .. ItemLabel(e.id, e.rec), string.format("%s (%d)", Pct(e.rec.n, d), e.rec.n), 1, 1, 1, 1, 1, 1)
+      tt:AddDoubleLine("  " .. ItemLabel(e.id, e.rec), Pct(e.rec.n, d) .. OwnCount(own, e.id), 1, 1, 1, 1, 1, 1)
     end
     if #list > 6 then
       tt:AddLine(string.format("  … +%d till · släpp Shift för hela listan", #list - 6), 0.6, 0.6, 0.6)
@@ -1118,7 +1134,7 @@ local function AddUnitLines(tt, unit)
     for i = 1, math.min(maxRows, #list) do
       local e = list[i]
       tt:AddDoubleLine("  " .. ItemIcon(e.id) .. ItemLabel(e.id, e.rec),
-        string.format("%s (%d)%s", Pct(e.rec.n, d), e.rec.n, PriceText(e.id)), 1, 1, 1, 1, 1, 1)
+        Pct(e.rec.n, d) .. OwnCount(own, e.id) .. PriceText(e.id), 1, 1, 1, 1, 1, 1)
     end
     if #list > maxRows then
       tt:AddLine(string.format("  … +%d till (/droplog)", #list - maxRows), 0.6, 0.6, 0.6)
@@ -1128,9 +1144,6 @@ local function AddUnitLines(tt, unit)
     local last = all.last
     if last and last[2] then
       tt:AddLine(string.format("  Senast: %s %.1f, %.1f", MapName(last[1]), last[2], last[3]), 0.8, 0.8, 0.8)
-    end
-    if own and all.players > 1 then
-      tt:AddLine(string.format("  Du: %d av %d kills", Denom(own), d), 0.6, 0.6, 0.6)
     end
     local charXP = CharXPText()
     if charXP then tt:AddLine("  " .. charXP, 0.6, 0.4, 1) end
@@ -1145,10 +1158,10 @@ local function AddItemLines(tt, itemID)
   if not keys then return end
   local list = {}
   for key in pairs(keys) do
-    local _, all = Stats(key)
+    local own, all = Stats(key)
     local d = Denom(all)
     local n = all.items[itemID] and all.items[itemID].n or 0
-    list[#list + 1] = { all = all, n = n, d = d, rate = d > 0 and n / d or 0 }
+    list[#list + 1] = { all = all, own = own, n = n, d = d, rate = d > 0 and n / d or 0 }
   end
   table.sort(list, function(a, b) return a.rate > b.rate end)
   tt:AddLine("|cff66ccffDropLog:|r var man får den")
@@ -1156,7 +1169,7 @@ local function AddItemLines(tt, itemID)
     local e = list[i]
     local zone = e.all.last and (" |cff999999" .. MapName(e.all.last[1]) .. "|r") or ""
     tt:AddDoubleLine("  " .. (e.all.name or "?") .. (KIND_LABEL[e.all.kind] or "") .. zone,
-      string.format("%s (%d/%d)", Pct(e.n, e.d), e.n, e.d), 1, 1, 1, 1, 1, 1)
+      Pct(e.n, e.d) .. OwnCount(e.own, itemID), 1, 1, 1, 1, 1, 1)
   end
   if #list > 5 then tt:AddLine(string.format("  … +%d källor till", #list - 5), 0.6, 0.6, 0.6) end
   tt:Show()
@@ -1221,12 +1234,11 @@ local function BuildText(filter)
   local out = {}
   for _, r in ipairs(rows) do
     local own, all, d = r.own, r.all, Denom(r.all)
-    local verb = all.kind == "mob" and "dödade" or "öppnade"
-    local who = all.players > 1 and string.format(" (%d spelare)", all.players) or ""
+    local killText = KillText(own, all, all.kind == "mob" and "dödat" or "öppnat")
     local per = all.kind == "mob" and "kill" or "öppning"
     local value = r.value > 0 and string.format("  |cffffd100≈ %s/%s|r", Money(r.value), per) or ""
-    out[#out + 1] = string.format("|cffffd100%s|r%s  |cff999999%d %s%s · %s|r%s",
-      all.name or r.key, KIND_LABEL[all.kind] or "", d, verb, who, MapName(TopZone(own, all)), value)
+    out[#out + 1] = string.format("|cffffd100%s|r%s  |cff999999%s · %s|r%s",
+      all.name or r.key, KIND_LABEL[all.kind] or "", killText, MapName(TopZone(own, all)), value)
     for _, e in ipairs(SortedItems(all)) do
       if not r.only or r.only[e.id] then
         local where = ""
@@ -1235,9 +1247,9 @@ local function BuildText(filter)
         if last and last[2] then
           where = string.format("  |cff999999senast %s %.1f, %.1f|r", MapName(last[1]), last[2], last[3])
         end
-        out[#out + 1] = string.format("   %s  |cffffffff%s|r (%d/%d, %d st)%s%s%s",
-          ItemLabel(e.id, e.rec), Pct(e.rec.n, d), e.rec.n, d, e.rec.q,
-          all.players > 1 and OwnPart(own, e.id) or "", PriceText(e.id), where)
+        out[#out + 1] = string.format("   %s  |cffffffff%s|r%s%s%s",
+          ItemLabel(e.id, e.rec), Pct(e.rec.n, d),
+          all.players > 1 and OwnPart(own, e.id) or OwnCount(own, e.id), PriceText(e.id), where)
       end
     end
     if own and not r.only and next(own.gather) then
@@ -1669,10 +1681,9 @@ function DL.UpdateTargetBox()
   if all.players == 0 then
     f.sub:SetText("Inget loggat än – döda och loota så fylls rutan.")
   else
-    local who = all.players > 1 and string.format(" · %d spelare", all.players) or ""
     local value = ValuePer(all)
     local valueText = value > 0 and (" · ≈ " .. Money(value) .. "/kill") or ""
-    f.sub:SetText(string.format("%d dödade%s%s", d, who, valueText))
+    f.sub:SetText(KillText(own, all) .. valueText)
   end
   local xpText = XPText(own)
   if xpText then
@@ -1685,7 +1696,7 @@ function DL.UpdateTargetBox()
     if e then
       r.itemID = e.id
       r.left:SetText(ItemIcon(e.id) .. ItemLabel(e.id, e.rec))
-      r.right:SetText(string.format("%s |cff999999(%d)|r", Pct(e.rec.n, d), e.rec.n))
+      r.right:SetText(Pct(e.rec.n, d) .. OwnCount(own, e.id))
       r:Show()
     else
       r.itemID = nil
