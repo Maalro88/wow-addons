@@ -920,7 +920,7 @@ local function CheckVersions(sender, dlv, flv)
     if theirs and theirs ~= "" and NewerVersion(theirs, mine or "0") and not told[name .. theirs] then
       told[name .. theirs] = true
       Print(string.format("|cffffd133Ny version av %s finns: %s|r (du har %s, %s har den). " ..
-        "Stäng spelet och kör |cffffffffUppdatera addons|r.", name, theirs, mine or "ingen", Ambiguate(sender, "none")))
+        "Ladda ner den från |cffffffffgithub.com/Maalro88/wow-addons|r (Code » Download ZIP) och lägg DropLog + FightLog i AddOns.", name, theirs, mine or "ingen", Ambiguate(sender, "none")))
     end
   end
 end

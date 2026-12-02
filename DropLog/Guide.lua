@@ -101,7 +101,11 @@ local PAGES = {
     local fl = Ver("FightLog") or "–"
     return B .. "Versioner och uppdateringar|r\n\n" ..
       "Du har " .. C("DropLog " .. dl) .. " och " .. C("FightLog " .. fl) .. ".\n\n" ..
-      "Ny version: stäng spelet (eller skriv " .. C("/reload") .. " efteråt) och dubbelklicka på " .. C("Uppdatera addons.bat") .. ".\n" ..
+      Y .. "Ny version|r\n" ..
+      "1. Ladda ner zip-filen från " .. C("github.com/Maalro88/wow-addons") .. " (knappen Code » Download ZIP).\n" ..
+      "2. Packa upp den (högerklick » Extrahera alla).\n" ..
+      "3. Kopiera mapparna " .. C("DropLog") .. " och " .. C("FightLog") .. " till " .. C("World of Warcraft\\_forever_\\Interface\\AddOns") .. " och ersätt de gamla.\n" ..
+      "4. Starta om spelet.\n\n" ..
       "Har någon i din guild eller grupp en nyare version säger DropLog till i chatten.\n\n" ..
       GR .. "Dina egna data (drops, fights, låsta saker) sparas i spelets WTF-mapp och rörs aldrig av uppdateringen.|r"
   end },
