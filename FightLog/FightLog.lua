@@ -3720,6 +3720,7 @@ SlashCmdList.FIGHTLOG = function(msg)
   elseif msg == "reset" then
     Print("Skriv |cffffffff/fl reset ja|r för att radera alla fights.")
   elseif msg == "hjalp" or msg == "help" then
+    Print("/guide – guiden med allt som finns och alla kommandon")
     Print("/fl – öppna/stäng analysen (Tips, Öppningar, Abilities, Byggen)")
     Print("/fl tyst – slå av/på raden i chatten efter varje fight")
     Print("/fl rad – slå av/på spellrådgivaren (bästa knappen lyser)")

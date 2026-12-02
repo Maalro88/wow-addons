@@ -2060,6 +2060,7 @@ SlashCmdList.DROPLOG = function(msg)
       Print("Skriv |cffffffff/droplog reset ja|r för att radera ALL data.")
     end
   elseif cmd == "hjalp" or cmd == "help" then
+    Print("/guide – guiden med allt som finns och alla kommandon")
     Print("/droplog – öppna/stäng fönstret")
     Print("/droplog <sök> – öppna med sökning (mob, kista/nod eller item)")
     Print("/droplog karta <sök> – visa alla platser på världskartan (grön = du, gul = andra)")

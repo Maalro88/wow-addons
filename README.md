@@ -11,6 +11,6 @@ Två addons för **World of Warcraft: Forever**.
 2. Dubbelklicka på filen. Den hämtar senaste versionen och lägger den i `World of Warcraft\_forever_\Interface\AddOns`.
 3. Starta spelet. Är det redan igång räcker det att skriva `/reload`.
 
-Kör samma fil igen när det kommer en ny version. DropLog säger till i chatten när någon i din guild eller grupp har en nyare version.
+Kör samma fil igen när det kommer en ny version. I spelet visar `/guide` allt som finns och alla kommandon. DropLog säger till i chatten när någon i din guild eller grupp har en nyare version.
 
 Dina egna data, som loggade drops, fights och låsta saker, ligger i spelets `WTF`-mapp. Uppdateringen rör dem aldrig.
