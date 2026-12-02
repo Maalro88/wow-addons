@@ -1,0 +1,3868 @@
+-- FightLog: loggar dina fights och hittar vad som fungerar bäst.
+-- Forever låter inte addons läsa stridsloggen, så FightLog bygger på det som
+-- går att se: dina casts (med rank), när mobben dör, mobbens liv, din mana/hälsa
+-- och din utrustning. Huvudmåttet är hur snabbt du dödar (tid och ungefärlig DPS).
+local ADDON = ...
+local FL = {}
+_G.FightLog = FL
+
+local MAX_FIGHTS = 1500
+local PRECAST_WINDOW = 4      -- sekunder före striden som räknas som öppning
+local MIN_GROUP = 3           -- minsta antal fights för att visa en jämförelse
+local MIN_TIP = 5             -- minsta antal fights per sida för ett tips
+
+local db
+local fight                   -- pågående fight
+local recentCasts = {}        -- casts strax före striden { id, t, cost }
+local restAcc = 0             -- sekunder du stått still och fått tillbaka mana sedan förra fighten
+local lastPowerPct
+
+local function Print(msg)
+  DEFAULT_CHAT_FRAME:AddMessage("|cffff8844FightLog:|r " .. tostring(msg))
+end
+
+------------------------------------------------------------------------
+-- Hjälp
+------------------------------------------------------------------------
+local function Safe(v)
+  if issecretvalue and issecretvalue(v) then return nil end
+  return v
+end
+
+local function NpcID(guid)
+  guid = Safe(guid)
+  if type(guid) ~= "string" then return end
+  local kind, _, _, _, _, id = strsplit("-", guid)
+  if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+end
+
+-- Namn, rank och ikon per spell (cachas)
+local spellCache = {}
+local MELEE_ICON = "Interface\\Icons\\Ability_SteelMelee"
+
+local function SpellInfo(id)
+  local c = spellCache[id]
+  if c then return c end
+  local name, icon
+  if C_Spell and C_Spell.GetSpellInfo then
+    local info = C_Spell.GetSpellInfo(id)
+    if info then name, icon = info.name, info.iconID end
+  end
+  if not name and GetSpellInfo then
+    local n, _, ic = GetSpellInfo(id)
+    name, icon = n, ic
+  end
+  icon = icon or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id))
+    or (GetSpellTexture and GetSpellTexture(id))
+  name = name or ("Spell " .. id)
+  local sub = (C_Spell and C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id))
+    or (GetSpellSubtext and GetSpellSubtext(id)) or ""
+  local rank = sub:match("(%d+)")
+  local text = rank and string.format("%s (R%s)", name, rank) or name
+  local iconStr = icon and ("|T" .. icon .. ":16:16:0:0:64:64:5:59:5:59|t ") or ""
+  c = { name = name, label = iconStr .. text }
+  spellCache[id] = c
+  return c
+end
+
+-- "[ikon] Wrath (R1)" – för listor, staplar och tips
+local function SpellLabel(id)
+  if not id then return "?" end
+  if id == 0 then return "|T" .. MELEE_ICON .. ":16:16:0:0:64:64:5:59:5:59|t Närstrid" end
+  return SpellInfo(id).label
+end
+
+-- "Wrath" – utan rank och ikon (för att gruppera ranker och slå upp spellen)
+local function SpellBaseName(id)
+  if not id or id == 0 then return "Närstrid" end
+  return SpellInfo(id).name
+end
+
+local function SpellCost(id)
+  local costs
+  if C_Spell and C_Spell.GetSpellPowerCost then
+    costs = C_Spell.GetSpellPowerCost(id)
+  elseif GetSpellPowerCost then
+    costs = GetSpellPowerCost(id)
+  end
+  if type(costs) == "table" then
+    for _, c in ipairs(costs) do
+      if c.cost and c.cost > 0 then return c.cost, c.type end
+    end
+  end
+  return 0
+end
+
+local function IsHarmful(id)
+  if C_Spell and C_Spell.IsSpellHarmful then
+    local ok, r = pcall(C_Spell.IsSpellHarmful, id)
+    if ok then return r end
+  end
+  if IsHarmfulSpell then
+    local name = SpellBaseName(id)
+    local ok, r = pcall(IsHarmfulSpell, name)
+    if ok and r ~= nil then return r and true or false end
+  end
+  return true   -- vet vi inte: räkna den
+end
+
+-- Alltid MANA (power type 0), även i Cat/Bear Form där huvudresursen är energy/rage
+local MANA = 0
+local function ManaMax()
+  local max = Safe(UnitPowerMax("player", MANA))
+  if max and max > 0 then return max end
+end
+
+local function PowerPct()
+  local max = ManaMax()
+  local cur = Safe(UnitPower("player", MANA))
+  if not cur or not max then return nil end
+  return cur / max
+end
+
+local function HealthPct(unit)
+  local cur, max = Safe(UnitHealth(unit)), Safe(UnitHealthMax(unit))
+  if not cur or not max or max == 0 then return nil, nil end
+  return cur / max, max
+end
+
+------------------------------------------------------------------------
+-- Build: utrustning + talanger
+------------------------------------------------------------------------
+local function CurrentBuild()
+  local ids, items = {}, {}
+  for slot = 1, 18 do
+    local link = GetInventoryItemLink("player", slot)
+    local id = link and tonumber(link:match("item:(%d+)")) or 0
+    ids[#ids + 1] = id
+    if link then items[slot] = link end
+  end
+  -- Talangpoäng per träd (summan av ranker, samma svar i alla klientversioner)
+  local tal = {}
+  if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+    for tab = 1, GetNumTalentTabs() do
+      local pts = 0
+      for i = 1, GetNumTalents(tab) do
+        local rank = select(5, GetTalentInfo(tab, i))
+        if type(rank) == "number" then pts = pts + rank end
+      end
+      tal[#tal + 1] = pts
+    end
+  end
+  local talents = table.concat(tal, "/")
+  local hash = table.concat(ids, ",") .. "|" .. talents
+  if not db.builds[hash] then
+    db.buildCount = db.buildCount + 1
+    db.builds[hash] = { n = db.buildCount, first = time(), items = items, talents = talents,
+      lvl = UnitLevel("player") }
+  end
+  return hash
+end
+
+------------------------------------------------------------------------
+-- Fight-loggning
+------------------------------------------------------------------------
+local function SetPrimary(unit)
+  if not fight or fight.primary then return end
+  if not UnitExists(unit) or UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return end
+  local guid = Safe(UnitGUID(unit))
+  if not NpcID(guid) then return end
+  fight.primary = guid
+  fight.npc = NpcID(guid)
+  fight.mob = UnitName(unit)
+  fight.mlvl = Safe(UnitLevel(unit))
+  local cls = UnitClassification(unit)
+  fight.elite = (cls == "elite" or cls == "rareelite" or cls == "worldboss") or nil
+  local pct, max = HealthPct(unit)
+  -- max 100 = spelet visar bara procent, inte riktigt liv: ingen DPS då
+  if max == 100 then max = nil end
+  fight.hp0, fight.hp = pct, max
+end
+
+local function NoteEnemy(unit)
+  if not fight or not unit or not UnitExists(unit) or UnitIsPlayer(unit) then return end
+  if not UnitCanAttack("player", unit) or not UnitAffectingCombat(unit) then return end
+  -- bara mobs som slåss mot dig (din hotlista) eller din target – inte andras mobs runt dig
+  local threat = UnitThreatSituation and Safe(UnitThreatSituation("player", unit))
+  if not threat and not UnitIsUnit(unit, "target") then return end
+  local guid = Safe(UnitGUID(unit))
+  if guid and NpcID(guid) then fight.enemies[guid] = true end
+end
+
+-- Form just nu: caster / bear / cat / moonkin / other
+local FORM_IDS = { [1] = "cat", [5] = "bear", [8] = "bear", [31] = "moonkin" }
+local function CurrentForm()
+  local isDruid = select(2, UnitClass("player")) == "DRUID"
+  -- Andra klasser: stance/form med sitt eget namn (Battle Stance, Stealth, Ghost Wolf ...)
+  if not isDruid and GetShapeshiftForm and GetShapeshiftFormInfo then
+    local idx = GetShapeshiftForm()
+    if idx and idx > 0 then
+      local spellID = select(4, GetShapeshiftFormInfo(idx))
+      if spellID then return "s" .. spellID end
+    end
+    return "caster"
+  end
+  local id = GetShapeshiftFormID and GetShapeshiftFormID()
+  if id then return FORM_IDS[id] or "other" end
+  local pt = UnitPowerType("player")
+  if pt == 1 and select(2, UnitClass("player")) == "DRUID" then return "bear" end
+  if pt == 3 and select(2, UnitClass("player")) == "DRUID" then return "cat" end
+  return "caster"
+end
+FL.CurrentForm = CurrentForm
+
+local lastFightEnd   -- time() när förra fighten slutade
+
+local function StartFight()
+  local now = GetTime()
+  -- Vila och "restid" efter förra fighten hör till den fighten (vad den kostade i tid)
+  local prev = db.fights[#db.fights]
+  if prev and lastFightEnd and prev.t == lastFightEnd then
+    local gap = time() - lastFightEnd
+    if gap <= 120 then
+      prev.gapAfter = gap
+      prev.restAfter = math.min(restAcc, gap)
+    end
+  end
+  fight = {
+    start = now, casts = {}, open = {}, enemies = {}, cost = 0,
+    pw0 = PowerPct(), hpMin = HealthPct("player") or 1,
+    lvl = UnitLevel("player"), pwType = UnitPowerType("player"),
+    rest = restAcc, form = CurrentForm(),
+  }
+  restAcc = 0
+  -- casts precis före striden hör till öppningen (t.ex. Frostbolt som drar mobben)
+  for _, c in ipairs(recentCasts) do
+    if now - c.t <= PRECAST_WINDOW then
+      fight.first = fight.first and math.min(fight.first, c.t) or c.t
+      fight.casts[c.id] = (fight.casts[c.id] or 0) + 1
+      fight.cost = fight.cost + c.cost
+      if c.harmful and #fight.open < 3 then table.insert(fight.open, c.id) end
+    end
+  end
+  if fight.pw0 then
+    local max = ManaMax()
+    if max then fight.pw0 = math.min(1, fight.pw0 + fight.cost / max) end
+  end
+  wipe(recentCasts)
+  SetPrimary("target")
+  NoteEnemy("target")
+end
+
+local function OnCast(id)
+  local now = GetTime()
+  local cost, ptype = SpellCost(id)
+  if ptype and ptype ~= 0 then cost = 0 end   -- bara mana räknas som kostnad
+  local harmful = IsHarmful(id)
+  if FL.NoteDot then FL.NoteDot(id) end
+  if FL.NoteRoot then FL.NoteRoot(id) end
+  if FL.NoteHistory then FL.NoteHistory(id) end
+  if FL.NoteBuffCast then FL.NoteBuffCast(id) end
+  if FL.NoteCooldown then FL.NoteCooldown(id) end
+  if fight then
+    fight.first = fight.first or now
+    fight.casts[id] = (fight.casts[id] or 0) + 1
+    fight.cost = fight.cost + cost
+    if harmful and #fight.open < 3 then table.insert(fight.open, id) end
+  else
+    table.insert(recentCasts, { id = id, t = now, cost = cost, harmful = harmful })
+    if #recentCasts > 6 then table.remove(recentCasts, 1) end
+  end
+end
+
+local function CheckPrimaryDeath(unit)
+  if not fight or not fight.primary or fight.killAt then return end
+  if Safe(UnitGUID(unit)) ~= fight.primary then return end
+  if UnitIsDead(unit) then fight.killAt = GetTime() end
+end
+
+local function Average(list, field)
+  local sum, n = 0, 0
+  for _, f in ipairs(list) do
+    if f[field] then sum, n = sum + f[field], n + 1 end
+  end
+  return n > 0 and sum / n or nil, n
+end
+
+local function Comparable(f, lvl)
+  return f.killed and not f.died and f.mobs <= 1 and math.abs(f.lvl - lvl) <= 1
+end
+
+local function FinishFight(f)
+  if fight == f then fight = nil end   -- en ny fight kan redan ha börjat
+  if not f or not f.primary then return end   -- ingen fiende vi kunde följa
+  local endAt = f.killAt or GetTime()
+  local startAt = math.min(f.first or f.start, f.start)
+  local rec = {
+    t = time(), lvl = f.lvl, cls = select(2, UnitClass("player")),
+    npc = f.npc, mob = f.mob, mlvl = f.mlvl, elite = f.elite,
+    killed = f.killAt and true or nil, died = f.died,
+    ttk = math.max(0.5, endAt - startAt),
+    mobs = 0, open = f.open, casts = f.casts,
+    pwType = f.pwType, pw0 = f.pw0, pw1 = PowerPct(), cost = f.cost,
+    hpLost = 1 - (f.hpMin or 1), build = CurrentBuild(),
+    rest = f.rest, maxPw = ManaMax(),
+    int = Safe((UnitStat("player", 4))), spi = Safe((UnitStat("player", 5))),
+    form = f.form, formEnd = CurrentForm(),
+  }
+  if rec.formEnd == rec.form then rec.formEnd = nil end
+  if rec.rest and rec.rest > 120 then rec.rest = nil end   -- längre paus = inte vila mellan fights
+  for _ in pairs(f.enemies) do rec.mobs = rec.mobs + 1 end
+  if rec.mobs == 0 then rec.mobs = 1 end
+  -- Ungefärlig DPS: mobbens liv / tid (ensam, mobben på (nästan) fullt liv)
+  if rec.killed and f.hp and f.hp0 and f.hp0 >= 0.9 and rec.mobs == 1 then
+    rec.dps = f.hp * f.hp0 / rec.ttk
+  end
+  if not next(rec.casts) and not rec.killed then return end   -- t.ex. bara blev slagen på
+  table.insert(db.fights, rec)
+  lastFightEnd = rec.t
+  while #db.fights > MAX_FIGHTS do table.remove(db.fights, 1) end
+
+  -- Kort sammanfattning
+  if db.chat and rec.killed and not rec.died then
+    local same = {}
+    for i = 1, #db.fights - 1 do
+      local o = db.fights[i]
+      if Comparable(o, rec.lvl) then same[#same + 1] = o end
+    end
+    local avgDps, nDps = Average(same, "dps")
+    local avgTtk = Average(same, "ttk")
+    local cmp = ""
+    if rec.dps and avgDps and nDps >= MIN_GROUP then
+      local d = (rec.dps / avgDps - 1) * 100
+      cmp = string.format(" · %s%d%% mot ditt snitt", d >= 0 and "+" or "", d)
+    elseif avgTtk and #same >= MIN_GROUP then
+      local d = (avgTtk / rec.ttk - 1) * 100
+      cmp = d >= 0 and string.format(" · %d%% snabbare än snittet", d)
+        or string.format(" · %d%% långsammare än snittet", -d)
+    end
+    Print(string.format("%s %.1f s%s%s", rec.mob or "?", rec.ttk,
+      rec.dps and string.format(" · ~%d DPS", rec.dps) or "", cmp))
+  end
+  if FL.frame and FL.frame:IsShown() then FL.Refresh() end
+  -- uppdatera rotations-macron (utanför strid) om den är påslagen
+  if db.macroAuto and FL.UpdateMacro and not InCombatLockdown() then FL.UpdateMacro(true) end
+end
+
+------------------------------------------------------------------------
+-- Analys
+------------------------------------------------------------------------
+-- Fart: DPS om den finns i de flesta fights, annars 1 / tid (högre = bättre)
+local function Score(list)
+  local dps, nD = Average(list, "dps")
+  if dps and nD >= #list / 2 then return dps, "dps" end
+  local ttk = Average(list, "ttk")
+  return ttk and (1 / ttk) or 0, "ttk"
+end
+
+local function OpenerKey(f)
+  if #f.open == 0 then return "Närstrid / inget" end
+  local parts = {}
+  for i = 1, math.min(2, #f.open) do parts[i] = SpellLabel(f.open[i]) end
+  return table.concat(parts, " » ")
+end
+
+local function ComparableFights()
+  local lvl, list = UnitLevel("player"), {}
+  for _, f in ipairs(db.fights) do
+    if Comparable(f, lvl) then list[#list + 1] = f end
+  end
+  return list
+end
+
+local function GroupStats(list)
+  local s = { n = #list }
+  s.dps = Average(list, "dps")
+  s.ttk = Average(list, "ttk")
+  s.hpLost = Average(list, "hpLost")
+  local oom, mana = 0, 0
+  for _, f in ipairs(list) do
+    if f.pw1 then
+      mana = mana + 1
+      if f.pw1 < 0.1 then oom = oom + 1 end
+    end
+  end
+  s.oom = mana > 0 and oom / mana or nil
+  s.score = Score(list)
+  return s
+end
+
+local function Openers(list)
+  local groups = {}
+  for _, f in ipairs(list) do
+    local k = OpenerKey(f)
+    groups[k] = groups[k] or {}
+    table.insert(groups[k], f)
+  end
+  local out = {}
+  for k, g in pairs(groups) do
+    local s = GroupStats(g)
+    s.key = k
+    out[#out + 1] = s
+  end
+  table.sort(out, function(a, b) return a.score > b.score end)
+  return out
+end
+
+-- Per ability: fights med den jämfört med fights utan den
+local function Abilities(list)
+  local used = {}
+  for _, f in ipairs(list) do
+    for id, n in pairs(f.casts) do
+      local u = used[id] or { casts = 0, with = {}, id = id }
+      u.casts = u.casts + n
+      table.insert(u.with, f)
+      used[id] = u
+    end
+  end
+  local out = {}
+  for id, u in pairs(used) do
+    local without = {}
+    for _, f in ipairs(list) do
+      if not f.casts[id] then without[#without + 1] = f end
+    end
+    u.label = SpellLabel(id)
+    u.base = SpellBaseName(id)
+    u.nWith, u.nWithout = #u.with, #without
+    u.perFight = u.casts / #u.with
+    u.cost = SpellCost(id)
+    u.scoreWith = Score(u.with)
+    u.scoreWithout = #without > 0 and Score(without) or nil
+    if u.scoreWithout and u.scoreWithout > 0 then
+      u.diff = (u.scoreWith / u.scoreWithout - 1) * 100
+    end
+    out[#out + 1] = u
+  end
+  table.sort(out, function(a, b) return a.casts > b.casts end)
+  return out
+end
+
+local function Pct(x) return x and string.format("%d%%", x * 100) or "-" end
+local function Num(x, fmt) return x and string.format(fmt or "%.1f", x) or "-" end
+
+local function Signed(d)
+  return string.format("%s%d%%", d >= 0 and "+" or "", d)
+end
+
+local function Tips(list)
+  local tips = {}
+  local ops = Openers(list)
+  local enough = {}
+  for _, o in ipairs(ops) do
+    if o.n >= MIN_TIP then enough[#enough + 1] = o end
+  end
+  -- a) bästa mot sämsta öppning
+  if #enough >= 2 and enough[#enough].score > 0 then
+    local best, worst = enough[1], enough[#enough]
+    local d = (best.score / worst.score - 1) * 100
+    if d >= 10 then
+      tips[#tips + 1] = string.format("Börja med |cffffffff%s|r i stället för |cffffffff%s|r: %d%% snabbare kills (%d mot %d fights).",
+        best.key, worst.key, d, best.n, worst.n)
+    end
+    -- b) börja aldrig med
+    local sum = 0
+    for _, o in ipairs(enough) do sum = sum + o.score end
+    local avg = sum / #enough
+    for _, o in ipairs(enough) do
+      if avg > 0 and o.score < avg * 0.8 then
+        tips[#tips + 1] = string.format("|cffff5555Undvik att börja med %s|r – %d%% långsammare än dina andra öppningar.",
+          o.key, (1 - o.score / avg) * 100)
+      end
+    end
+  end
+  -- c) slut på mana
+  for _, o in ipairs(enough) do
+    if o.oom and o.oom >= 0.3 then
+      tips[#tips + 1] = string.format("Med öppningen %s har du under 10%% mana kvar i %s av fighterna.", o.key, Pct(o.oom))
+    end
+  end
+  -- d) abilities som lönar sig / inte lönar sig
+  local abil = Abilities(list)
+  for _, u in ipairs(abil) do
+    if u.diff and u.nWith >= MIN_TIP and u.nWithout >= MIN_TIP then
+      if u.diff >= 10 then
+        tips[#tips + 1] = string.format("Använd |cffffffff%s|r oftare: fights med den går %d%% snabbare.", u.label, u.diff)
+      elseif u.diff <= -10 then
+        tips[#tips + 1] = string.format("%s verkar inte löna sig: fights med den går %d%% långsammare.", u.label, -u.diff)
+      end
+    end
+  end
+  -- e) olika ranker av samma ability
+  local byName = {}
+  for _, u in ipairs(abil) do
+    if u.nWith >= MIN_TIP then
+      byName[u.base] = byName[u.base] or {}
+      table.insert(byName[u.base], u)
+    end
+  end
+  for name, ranks in pairs(byName) do
+    if #ranks >= 2 then
+      local function rankOf(u) return tonumber(u.label:match("%(R(%d+)%)$")) or 0 end
+      table.sort(ranks, function(a, b) return rankOf(a) < rankOf(b) end)
+      local lo, hi = ranks[1], ranks[#ranks]
+      if lo.scoreWith > 0 and hi.scoreWith > 0 and lo.cost > 0 then
+        local speed = (hi.scoreWith / lo.scoreWith - 1) * 100
+        local mana = (hi.cost / lo.cost - 1) * 100
+        tips[#tips + 1] = string.format("%s: %s ger %s fart men kostar %s mana mot %s. Lägre rank när manan är knapp.",
+          name, hi.label, Signed(speed), Signed(mana), lo.label)
+      end
+    end
+  end
+  -- f) dödsfall
+  local lvl, deaths, byOpen = UnitLevel("player"), 0, {}
+  for _, f in ipairs(db.fights) do
+    if f.died and math.abs(f.lvl - lvl) <= 1 then
+      deaths = deaths + 1
+      local k = OpenerKey(f)
+      byOpen[k] = (byOpen[k] or 0) + 1
+    end
+  end
+  if deaths >= 2 then
+    local worstK, worstN = nil, 0
+    for k, n in pairs(byOpen) do if n > worstN then worstK, worstN = k, n end end
+    tips[#tips + 1] = string.format("Du har dött %d gånger på den här nivån, %d av dem efter öppningen %s.", deaths, worstN, worstK)
+  end
+  if #tips == 0 then
+    tips[1] = string.format("För lite data än (%d jämförbara fights). Tips kommer när du har minst %d fights per öppning eller ability.",
+      #list, MIN_TIP)
+  end
+  return tips
+end
+
+------------------------------------------------------------------------
+-- Mana: Intellect eller Spirit?
+------------------------------------------------------------------------
+local MANA_PER_INT = 15       -- Classic: varje Intellect över 20 ger 15 mana
+
+-- Regen per sekund från Spirit (samma källa som karaktärsfönstrets Spirit-tooltip,
+-- t.ex. Spirit 25 » 31 mana per 5 s)
+local function RegenPerSec()
+  if GetUnitManaRegenRateFromSpirit then
+    local ok, r = pcall(GetUnitManaRegenRateFromSpirit, "player")
+    r = ok and Safe(r) or nil
+    if r and r > 0 then return r end
+  end
+  if GetManaRegen then
+    local ok, base = pcall(GetManaRegen)
+    base = ok and Safe(base) or nil
+    if base and base > 0 then return base end
+  end
+end
+
+local function ManaEconomy(list)
+  local m = { n = 0 }
+  local maxPw = ManaMax()
+  if not maxPw then return nil end
+  m.max = maxPw
+  m.int = Safe((UnitStat("player", 4)))
+  m.spi = Safe((UnitStat("player", 5)))
+  m.regen = RegenPerSec()
+  local cost, nCost, oom, nPw, rest, nRest, ttk = 0, 0, 0, 0, 0, 0, 0
+  for _, f in ipairs(list) do
+    if f.pw1 then
+      m.n = m.n + 1
+      if f.cost and f.cost > 0 then cost, nCost = cost + f.cost, nCost + 1 end
+      if f.pw1 then
+        nPw = nPw + 1
+        if f.pw1 < 0.1 then oom = oom + 1 end
+      end
+      if f.rest then
+        rest, nRest = rest + f.rest, nRest + 1
+        ttk = ttk + f.ttk
+      end
+    end
+  end
+  if m.n == 0 then return m end
+  m.cost = nCost > 0 and cost / nCost or nil
+  m.oom = nPw > 0 and oom / nPw or nil
+  m.restPerKill = nRest > 0 and rest / nRest or nil
+  m.restShare = (nRest > 0 and rest + ttk > 0) and rest / (rest + ttk) or nil
+  m.killsPerBar = m.cost and m.cost > 0 and m.max / m.cost or nil
+  -- +10 Intellect: större pool
+  if m.cost and m.cost > 0 then
+    m.killsPerBarInt = (m.max + 10 * MANA_PER_INT) / m.cost
+  end
+  -- +10 Spirit: regen ungefär proportionell mot Spirit
+  if m.regen and m.spi and m.spi > 0 and m.cost then
+    local regen10 = m.regen * (m.spi + 10) / m.spi
+    m.refillNow = m.cost / m.regen               -- sekunder vila per kill nu
+    m.refillSpi = m.cost / regen10               -- med +10 Spirit
+    m.regen10 = regen10
+  end
+  return m
+end
+
+local function ManaAdvice(m)
+  if not m or m.n < MIN_TIP then return nil end
+  if m.oom and m.oom >= 0.2 then
+    return string.format("|cffffffffIntellect först:|r du har under 10%% mana kvar i %s av fighterna. Större pool = du hinner döda klart utan att få slut.",
+      Pct(m.oom))
+  end
+  if m.restShare and m.restShare >= 0.25 then
+    local save = (m.refillNow and m.refillSpi) and string.format(" +10 Spirit sparar ungefär %.0f s vila per kill.", m.refillNow - m.refillSpi) or ""
+    return string.format("|cffffffffSpirit:|r du vilar %s av tiden mellan fights.%s Kom ihåg: Spirit-regen gäller först 5 s efter din senaste cast.",
+      Pct(m.restShare), save)
+  end
+  return "Manan räcker bra just nu – satsa hellre på det som ger mer skada (t.ex. spell damage, vapen) eller Stamina."
+end
+
+------------------------------------------------------------------------
+-- Spellrådgivare: läs skadan ur spellens tooltip och tänd bästa knappen
+------------------------------------------------------------------------
+local GCD = 1.5
+local parsed = {}          -- [spellID] = data eller false (ingen skadespell)
+local dots = {}            -- ["guid:namn"] = tid då DoT:en går ut
+local advice = { id = nil, mode = nil }
+
+local function SpellDesc(id)
+  local d
+  if C_Spell and C_Spell.GetSpellDescription then d = C_Spell.GetSpellDescription(id) end
+  if (not d or d == "") and GetSpellDescription then d = GetSpellDescription(id) end
+  return Safe(d)
+end
+
+local function CastTime(id)
+  if C_Spell and C_Spell.GetSpellInfo then
+    local i = C_Spell.GetSpellInfo(id)
+    if i and i.castTime then return i.castTime / 1000 end
+  end
+  if GetSpellInfo then
+    local ct = select(4, GetSpellInfo(id))
+    if ct then return ct / 1000 end
+  end
+  return 0
+end
+
+-- "Burns the enemy for 7 to 9 Arcane damage and then an additional 12 Arcane damage over 9 sec."
+-- » direkt 8, DoT 12 över 9 s
+local function ParseSpell(id)
+  if parsed[id] ~= nil then return parsed[id] or nil end
+  local d = SpellDesc(id)
+  if not d or d == "" then   -- inte laddad än, försök igen senare
+    if C_Spell and C_Spell.RequestLoadSpellData then C_Spell.RequestLoadSpellData(id) end
+    return nil
+  end
+  d = d:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  local low = d:lower()
+  if not low:find("damage") or not IsHarmful(id) then
+    parsed[id] = false
+    return nil
+  end
+  -- Crowd control (Entangling Roots m.fl.) ska inte föreslås som skadespell
+  for _, w in ipairs({ "root", "stun", "fear", "sleep", "incapacitat", "polymorph" }) do
+    if low:find(w) then
+      parsed[id] = false
+      return nil
+    end
+  end
+  local data = { id = id, name = SpellBaseName(id), direct = 0 }
+  -- skola (för spell damage från gear och crit-chans)
+  local SCHOOLS = { holy = 2, fire = 3, nature = 4, frost = 5, shadow = 6, arcane = 7 }
+  for word in low:gmatch("(%a+) damage") do
+    if SCHOOLS[word] then data.school = SCHOOLS[word] break end
+  end
+
+  -- Combo point-finishers (rogue, Cat): "1 point: 6-10 damage, 2 points: 12-16 damage ..."
+  local finisher = {}
+  for p, lo, hi in low:gmatch("(%d) points?: (%d+)%-(%d+)") do
+    finisher[tonumber(p)] = (tonumber(lo) + tonumber(hi)) / 2
+  end
+  if next(finisher) then
+    data.finisher = finisher
+    data.direct = finisher[1] or 0
+  else
+    -- Spells: "7 to 9 Arcane damage" + DoT "12 Arcane damage over 9 sec"
+    local dot, dur = low:match("(%d+)[%a ]-damage over (%d+) sec")
+    data.dot, data.dur = tonumber(dot), tonumber(dur)
+    local lo, hi = low:match("(%d+) to (%d+)")
+    if lo then
+      data.direct = (tonumber(lo) + tonumber(hi)) / 2
+    else
+      local one = tonumber(low:match("for (%d+)[%a ]-damage"))
+      if one and one ~= data.dot then data.direct = one end
+    end
+    -- Fysiska attacker: vapenskada + bonus (läggs på live, se WeaponPart)
+    if data.direct == 0 and not data.dot then
+      local pct = tonumber(low:match("(%d+)%% weapon damage"))
+      local plus = tonumber(low:match("weapon damage plus (%d+)") or low:match("(%d+) damage in addition")
+        or low:match("melee damage by (%d+)") or low:match("attack damage by (%d+)")
+        or low:match("next attack by (%d+)"))
+      if pct or plus then
+        data.weaponPct = (pct or 100) / 100
+        data.direct = plus or 0
+        data.physical = true
+        -- "Nästa slag"-attacker (Heroic Strike, Maul, Raptor Strike) ersätter ett slag du
+        -- ändå hade gjort: bara bonusen är extra skada
+        if low:find("melee damage by") or low:find("next attack") or low:find("next melee") then
+          data.weaponPct = 0
+          data.nextSwing = true
+        end
+      end
+    end
+  end
+  if (data.direct <= 0 and not data.dot and not data.physical) or (data.nextSwing and data.direct <= 0) then
+    parsed[id] = false
+    return nil
+  end
+
+  local cost, ptype = SpellCost(id)
+  data.cost, data.ptype = cost, ptype or MANA
+  data.cast = CastTime(id)
+  data.time = math.max(data.cast, GCD)
+  parsed[id] = data
+  return data
+end
+
+-- Snittskada för en vapenträff just nu (med form, vapen och Attack Power)
+local function WeaponAvg()
+  local lo, hi = UnitDamage("player")
+  lo, hi = Safe(lo), Safe(hi)
+  if not lo or not hi then return 0 end
+  return (lo + hi) / 2
+end
+
+-- Talanger som ökar skada/crit för vissa spells (fylls i längre ner)
+FL.TalentMod = FL.TalentMod or function() return 1, 0 end
+
+-- Total skada för en spell just nu – med vapen, combo points, spell damage från
+-- gear, talanger och din crit-chans. sim (valfri) = tänkt läge längre fram i kön.
+local function SpellTotal(data, guid, sim)
+  local direct = data.direct
+  if data.physical then direct = WeaponAvg() * data.weaponPct + data.direct end
+  if data.finisher then
+    local cp = sim and sim.cp or Safe(GetComboPoints and GetComboPoints("player", "target")) or 0
+    direct = data.finisher[math.min(cp, 5)] or 0
+  end
+  local dot = data.dot or 0
+
+  -- Gear: +spell damage. Classic-tumregel: direktskada får cast-tid/3,5 av bonusen
+  -- (minst 1,5 s), DoT får varaktighet/15; spells med både och delar på den.
+  if not data.physical and data.school and GetSpellBonusDamage then
+    local sp = Safe(GetSpellBonusDamage(data.school)) or 0
+    if sp > 0 then
+      local hybrid = direct > 0 and dot > 0
+      local share = hybrid and 0.5 or 1
+      if direct > 0 then direct = direct + sp * (math.max(data.cast, GCD) / 3.5) * share end
+      if dot > 0 and data.dur then dot = dot + sp * math.min(1, data.dur / 15) * share end
+    end
+  end
+
+  -- Talanger: "+10% skada på Wrath", "+5% crit på Moonfire" osv.
+  local mult, critAdd = FL.TalentMod(data.name)
+  direct, dot = direct * mult, dot * mult
+
+  -- Crit: förväntad extra skada (spells +50 %, vapenslag +100 % vid crit)
+  local crit
+  if data.physical then
+    crit = GetCritChance and Safe(GetCritChance())
+  elseif data.school and GetSpellCritChance then
+    crit = Safe(GetSpellCritChance(data.school))
+  end
+  crit = ((crit or 0) + critAdd) / 100
+  direct = direct * (1 + crit * (data.physical and 1 or 0.5))
+
+  local untilT = guid and dots[guid .. ":" .. data.name]
+  if dot > 0 and ((untilT and untilT > GetTime()) or (sim and sim.dots[data.name])) then
+    dot = 0   -- DoT:en sitter redan (eller sätts av en attack tidigare i kön)
+  end
+  return direct + dot, direct
+end
+
+function FL.ClearSpellCache() wipe(parsed) end
+
+-- Har den här DoT:en redan satts på targeten?
+local function DotActive(guid, name)
+  local untilT = guid and dots[guid .. ":" .. name]
+  return untilT and untilT > GetTime()
+end
+
+function FL.NoteDot(id)
+  local data = ParseSpell(id)
+  local guid = Safe(UnitGUID("target"))
+  if data and data.dot and data.dur and guid then
+    dots[guid .. ":" .. data.name] = GetTime() + data.dur
+  end
+end
+
+-- Knappar på actionbars (Blizzard, Bartender, Dominos)
+local BUTTONS = {
+  { "ActionButton", 12 }, { "MultiBarBottomLeftButton", 12 }, { "MultiBarBottomRightButton", 12 },
+  { "MultiBarRightButton", 12 }, { "MultiBarLeftButton", 12 },
+  { "BT4Button", 120 }, { "DominosActionButton", 120 },
+}
+
+local slotOf = {}     -- [spellID] = actionbar-plats (för att läsa knappens cooldown)
+local buttonOf = {}   -- [spellID] = knappen (för att läsa nedräkningen som syns på den)
+
+local function ButtonSpell(b)
+  local slot = b.action or (b.GetAttribute and b:GetAttribute("action"))
+  slot = Safe(slot)
+  if type(slot) ~= "number" or not HasAction(slot) then return end
+  local kind, id = GetActionInfo(slot)
+  if kind == "macro" and GetMacroSpell then id = GetMacroSpell(id) elseif kind ~= "spell" then id = nil end
+  if id then
+    slotOf[id] = slot
+    buttonOf[id] = b
+  end
+  return id
+end
+
+local function EachButton(fn)
+  for _, p in ipairs(BUTTONS) do
+    for i = 1, p[2] do
+      local b = _G[p[1] .. i]
+      if b and b:IsVisible() then fn(b) end
+    end
+  end
+end
+
+-- Alla damage-spells du kan: först de på dina bars, sedan resten av spellbooken
+-- (alla ranker – en lägre rank kan vara bäst när manan är knapp).
+local barCache, barCacheTime
+local function BarSpells()
+  -- samma bildruta: återanvänd (rådgivaren frågar flera gånger per uträkning)
+  local now = GetTime()
+  if barCache and barCacheTime == now then return barCache end
+  local seen, out, barNames = {}, {}, {}
+  local function add(data, onBar)
+    data.onBar = onBar
+    -- aktuella värden (vapen, gear, talanger, combo points kan ha ändrats)
+    data.total = SpellTotal(data, nil)
+    data.dps = data.total / data.time
+    data.dpr = data.cost > 0 and data.total / data.cost or nil
+    out[#out + 1] = data
+  end
+  -- 1) allt på dina actionbars (alla ranker du lagt dit)
+  EachButton(function(b)
+    local id = ButtonSpell(b)
+    if id and not seen[id] then
+      seen[id] = true
+      local data = ParseSpell(id)
+      if data then
+        barNames[data.name] = true
+        add(data, true)
+      end
+    end
+  end)
+  -- 2) spellbooken: högsta ranken av det du inte har på någon knapp
+  if FL.SpellbookIDs then
+    local best = {}
+    for _, id in ipairs(FL.SpellbookIDs()) do
+      if not seen[id] then
+        local data = ParseSpell(id)
+        if data and not barNames[data.name] then
+          local r = tonumber(SpellLabel(id):match("%(R(%d+)%)$")) or 0
+          local b = best[data.name]
+          if not b or r > b.r then best[data.name] = { r = r, data = data } end
+        end
+      end
+    end
+    for _, e in pairs(best) do add(e.data, false) end
+  end
+  barCache, barCacheTime = out, now
+  return out
+end
+FL.BarSpells = BarSpells
+
+------------------------------------------------------------------------
+-- Cooldowns. Forever döljer ibland cooldown-tiderna för addons, så vi
+-- frågar på flera sätt och kommer dessutom ihåg själva när du använde något.
+------------------------------------------------------------------------
+local scanTip
+local function TooltipCooldown(id)
+  -- 1) modern tooltip-data
+  if C_TooltipInfo and C_TooltipInfo.GetSpellByID then
+    local ok, info = pcall(C_TooltipInfo.GetSpellByID, id)
+    if ok and info and info.lines then
+      for _, line in ipairs(info.lines) do
+        for _, txt in ipairs({ Safe(line.leftText), Safe(line.rightText) }) do
+          if type(txt) == "string" then
+            local m = tonumber(txt:match("(%d+%.?%d*) min cooldown"))
+            local s = tonumber(txt:match("(%d+%.?%d*) sec cooldown"))
+            if m then return m * 60 elseif s then return s end
+          end
+        end
+      end
+    end
+  end
+  -- 2) en osynlig tooltip som vi läser raderna ur (fungerar i alla klientversioner)
+  if not scanTip then
+    scanTip = CreateFrame("GameTooltip", "FightLogScanTip", nil, "GameTooltipTemplate")
+    scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+  end
+  scanTip:ClearLines()
+  if not pcall(scanTip.SetSpellByID, scanTip, id) then return 0 end
+  for i = 1, scanTip:NumLines() do
+    for _, side in ipairs({ "Left", "Right" }) do
+      local fs = _G["FightLogScanTipText" .. side .. i]
+      local txt = fs and Safe(fs:GetText())
+      if type(txt) == "string" then
+        local m = tonumber(txt:match("(%d+%.?%d*) min cooldown"))
+        local s = tonumber(txt:match("(%d+%.?%d*) sec cooldown"))
+        if m then return m * 60 elseif s then return s end
+      end
+    end
+  end
+  return 0
+end
+
+-- Hur lång cooldown en spell har (sekunder)
+local cdLength = {}
+local function BaseCooldown(id)
+  if cdLength[id] then return cdLength[id] end
+  local ms = GetSpellBaseCooldown and Safe(GetSpellBaseCooldown(id))
+  local sec = (ms or 0) / 1000
+  if sec <= 0 then sec = TooltipCooldown(id) end
+  cdLength[id] = sec
+  return sec
+end
+
+-- Kom ihåg själv när en spell med cooldown användes – både per ID och per namn,
+-- eftersom en spell kan ha ett annat ID när den castas än på knappen.
+function FL.NoteCooldown(id)
+  if not db then return end
+  local name = SpellBaseName(id)
+  local len = BaseCooldown(id)
+  -- samma namn på en knapp med känd cooldown (t.ex. racials med annat cast-ID)
+  if len <= GCD then
+    for barID in pairs(slotOf) do
+      if barID ~= id and SpellBaseName(barID) == name then
+        len = math.max(len, BaseCooldown(barID))
+      end
+    end
+  end
+  if len > GCD then
+    db.cdUntil = db.cdUntil or {}
+    db.cdByName = db.cdByName or {}
+    db.cdUntil[id] = GetTime() + len
+    db.cdByName[name] = GetTime() + len
+  end
+end
+
+local function Running(start, dur, now)
+  start, dur = Safe(start), Safe(dur)
+  if type(start) ~= "number" or type(dur) ~= "number" then return false end
+  -- vissa API:er ger millisekunder
+  if dur > 1000 then start, dur = start / 1000, dur / 1000 end
+  return start > 0 and dur > GCD + 0.1 and (start + dur - now) > 0.1
+end
+
+-- Svarar på om cooldownen är igång, och varför (för /fl cd)
+local function CooldownSources(id)
+  local now = GetTime()
+  local src = {}
+  local untilT = db and db.cdUntil and db.cdUntil[id]
+  src.note = untilT and untilT > now + 0.1 and (untilT - now) or nil
+  local byName = db and db.cdByName and db.cdByName[SpellBaseName(id)]
+  src.noteName = byName and byName > now + 0.1 and (byName - now) or nil
+  if C_Spell and C_Spell.GetSpellCooldown then
+    local ok, cd = pcall(C_Spell.GetSpellCooldown, id)
+    if ok and type(cd) == "table" and Running(cd.startTime, cd.duration, now) then src.spell = true end
+  end
+  if not src.spell and GetSpellCooldown then
+    local ok, s, d = pcall(GetSpellCooldown, id)
+    if ok and Running(s, d, now) then src.spell = true end
+  end
+  local slot = slotOf[id]
+  if slot and GetActionCooldown then
+    local ok, s, d = pcall(GetActionCooldown, slot)
+    if ok and Running(s, d, now) then src.action = true end
+  end
+  -- nedräkningen som syns på knappen
+  local b = buttonOf[id]
+  local cdf = b and (b.cooldown or b.Cooldown or (b:GetName() and _G[b:GetName() .. "Cooldown"]))
+  if cdf and cdf.GetCooldownTimes and cdf:IsShown() then
+    local ok, s, d = pcall(cdf.GetCooldownTimes, cdf)
+    if ok and Running(s, d, now) then src.swirl = true end
+  end
+  return src
+end
+
+local function OnCooldown(id)
+  local s = CooldownSources(id)
+  return (s.note or s.noteName or s.spell or s.action or s.swirl) and true or false
+end
+FL.OnCooldown = OnCooldown
+
+-- /fl cd: visa vad varje källa säger för dina cooldown-spells
+function FL.DebugCooldowns()
+  local any = false
+  for id in pairs(slotOf) do
+    local len = BaseCooldown(id)
+    if len > GCD then
+      any = true
+      local s = CooldownSources(id)
+      Print(string.format("%s (ID %d, %d s): anteckning %s · per namn %s · spell %s · knapp %s · nedräkning %s => %s",
+        SpellLabel(id), id, len,
+        s.note and string.format("%.0f s", s.note) or "-",
+        s.noteName and string.format("%.0f s", s.noteName) or "-",
+        s.spell and "ja" or "-", s.action and "ja" or "-", s.swirl and "ja" or "-",
+        OnCooldown(id) and "|cffff5555på cooldown|r" or "|cff55ff55redo|r"))
+    end
+  end
+  if not any then Print("Hittade inga spells med cooldown på dina actionbars.") end
+end
+
+local function SpellReady(id)
+  local usable, noMana
+  if C_Spell and C_Spell.IsSpellUsable then usable, noMana = C_Spell.IsSpellUsable(id)
+  elseif IsUsableSpell then usable, noMana = IsUsableSpell(id) end
+  if not usable or noMana then return false end
+  return not OnCooldown(id)
+end
+
+-- Välj bästa spell just nu – för alla klasser och former.
+-- "fast"   = resursen räcker » mest skada per sekund
+-- "mana"   = resursen är flaskhalsen » mest skada per mana/rage/energy
+-- "finish" = en instant attack dödar mobben direkt
+-- Spelet säger själv vad som går att använda (form, stance, avstånd), så
+-- t.ex. Wrath föreslås aldrig i Bear Form och Maul aldrig som caster.
+
+-- Är targeten långt bort (mobben har inte nått dig än)?
+-- Långt bort: casta spells med cast-tid medan den springer, spara DoT/instants.
+-- Nära: instants – casts med cast-tid blir fördröjda när du blir slagen (pushback).
+-- Spells som flyger till målet (restid innan träff). Spelet ger inte addons
+-- restiden, så listan är handskriven (samma som BattleTextForever använder).
+local TRAVEL = {
+  ["Wrath"] = true, ["Starfire"] = true, ["Fireball"] = true, ["Frostbolt"] = true,
+  ["Frostfire Bolt"] = true, ["Pyroblast"] = true, ["Arcane Wrath"] = true,
+  ["Shadow Bolt"] = true, ["Soul Fire"] = true, ["Lightning Bolt"] = true,
+  ["Chain Lightning"] = true, ["Hammer of Wrath"] = true, ["Arcane Shot"] = true,
+  ["Multi-Shot"] = true, ["Aimed Shot"] = true, ["Shoot"] = true, ["Throw"] = true,
+}
+FL.TRAVEL = TRAVEL
+
+local function TargetFar()
+  if not UnitExists("target") then return false end
+  -- ~10 yards (duel-avstånd) räknas som nära
+  local ok, near = pcall(CheckInteractDistance, "target", 3)
+  if ok and near ~= nil then return not near end
+  -- om spelet inte svarar: före striden räknas som långt bort
+  return not UnitAffectingCombat("player")
+end
+FL.TargetFar = TargetFar
+
+------------------------------------------------------------------------
+-- Kontroll: spells som rotar mobben (Entangling Roots, Frost Nova …).
+-- Används i förebyggande syfte: rota innan mobben når dig, så står den kvar
+-- på avstånd medan du castar i lugn och ro (ingen pushback).
+------------------------------------------------------------------------
+local controlParsed = {}
+local function ParseControl(id)
+  if controlParsed[id] ~= nil then return controlParsed[id] or nil end
+  local d = SpellDesc(id)
+  if not d or d == "" then return nil end
+  local low = d:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+  if not (low:find("root") or low:find("immobiliz")) or not IsHarmful(id) then
+    controlParsed[id] = false
+    return nil
+  end
+  local c = {
+    id = id, name = SpellBaseName(id),
+    dur = tonumber(low:match("(%d+) sec")) or 10,
+    cast = CastTime(id), cost = SpellCost(id),
+  }
+  controlParsed[id] = c
+  return c
+end
+
+-- Rotar-spells du har (actionbars först, annars spellbooken)
+local function ControlSpells()
+  local out, seen = {}, {}
+  EachButton(function(b)
+    local id = ButtonSpell(b)
+    local c = id and not seen[id] and ParseControl(id)
+    if id then seen[id] = true end
+    if c then
+      c.onBar = true
+      out[#out + 1] = c
+    end
+  end)
+  if #out == 0 and FL.SpellbookIDs then
+    for _, id in ipairs(FL.SpellbookIDs()) do
+      local c = ParseControl(id)
+      if c then
+        c.onBar = false
+        out[#out + 1] = c
+        break
+      end
+    end
+  end
+  return out
+end
+
+local function RootActive(guid)
+  local untilT = guid and dots[guid .. ":root"]
+  return untilT and untilT > GetTime()
+end
+
+function FL.NoteRoot(id)
+  local c = ParseControl(id)
+  local guid = Safe(UnitGUID("target"))
+  if c and guid then dots[guid .. ":root"] = GetTime() + c.dur end
+end
+
+-- Ska en rot föreslås nu? (sim = tänkt läge i kön)
+local function RootSuggestion(sim, guid)
+  if not db or db.useControl == false then return end
+  if sim and sim.rooted then return end
+  if not sim or not sim.virtual then
+    if RootActive(guid) then return end
+  end
+  local arriving
+  if sim then
+    -- mobben är strax framme: mindre än en cast kvar av springtiden
+    arriving = sim.farLeft > 0 and sim.farLeft <= 1
+  else
+    -- live: mobben slåss med dig och står nära (har nått dig)
+    arriving = UnitAffectingCombat("player") and not TargetFar()
+  end
+  if not arriving then return end
+  for _, c in ipairs(ControlSpells()) do
+    if SpellReady(c.id) then return c end
+  end
+end
+
+------------------------------------------------------------------------
+-- Avbrott: när targeten castar (särskilt om den helar sig själv) –
+-- avbryt med Kick/Pummel/Counterspell/Earth Shock/Bash …
+------------------------------------------------------------------------
+local interruptParsed = {}
+local function ParseInterrupt(id)
+  if interruptParsed[id] ~= nil then return interruptParsed[id] or nil end
+  local d = SpellDesc(id)
+  if not d or d == "" then return nil end
+  local low = d:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+  local ok = IsHarmful(id) and (low:find("interrupt") or low:find("silence") or low:find("stun")
+    or low:find("counterspell") or low:find("knock"))
+  if not ok then
+    interruptParsed[id] = false
+    return nil
+  end
+  local it = { id = id, name = SpellBaseName(id), cast = CastTime(id),
+    real = low:find("interrupt") or low:find("silence") }   -- riktigt avbrott (inte bara stun)
+  interruptParsed[id] = it
+  return it
+end
+
+local HEAL_WORDS = { "heal", "renew", "mend", "regrowth", "rejuvenation", "restor", "lifebloom" }
+
+-- Vad castar targeten just nu? → namn, är det en helning?, kan den avbrytas?
+local function TargetCast()
+  if not UnitExists("target") or not UnitCanAttack("player", "target") then return end
+  local name, notInt, spellID
+  if UnitCastingInfo then
+    local n, _, _, _, _, _, _, ni, sid = UnitCastingInfo("target")
+    name, notInt, spellID = Safe(n), Safe(ni), Safe(sid)
+  end
+  if not name and UnitChannelInfo then
+    local n, _, _, _, _, _, ni, sid = UnitChannelInfo("target")
+    name, notInt, spellID = Safe(n), Safe(ni), Safe(sid)
+  end
+  if not name then return end
+  local low = name:lower()
+  local heal = false
+  for _, w in ipairs(HEAL_WORDS) do
+    if low:find(w) then heal = true break end
+  end
+  return { name = name, heal = heal, interruptible = not notInt, spellID = spellID }
+end
+FL.TargetCast = TargetCast
+
+-- Självlärande "databas" över fiendernas spells: varje gång en mob castar
+-- (din target eller en mob med nameplate) sparas spellen per mobtyp.
+function FL.NoteEnemyCast(unit, spellID)
+  if not db or not unit or unit == "player" or not UnitExists(unit) then return end
+  if UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return end
+  local npc = NpcID(UnitGUID(unit))
+  if not npc then return end
+  FL.NoteEnemy(unit)   -- nivå, mana, elite …
+  local name = spellID and SpellBaseName(Safe(spellID) or 0)
+  if not name or name == "Närstrid" or name:find("^Spell ") then
+    name = Safe(UnitCastingInfo and UnitCastingInfo(unit)) or Safe(UnitChannelInfo and UnitChannelInfo(unit))
+  end
+  if not name then return end
+  local low = name:lower()
+  local heal = false
+  for _, w in ipairs(HEAL_WORDS) do
+    if low:find(w) then heal = true break end
+  end
+  db.mobSpells = db.mobSpells or {}
+  local m = db.mobSpells[npc] or { name = UnitName(unit), spells = {} }
+  local s = m.spells[name] or { n = 0, heal = heal, id = Safe(spellID) }
+  s.n = s.n + 1
+  m.spells[name] = s
+  m.name = UnitName(unit) or m.name
+  db.mobSpells[npc] = m
+end
+
+-- Fiendelogg: varje mobtyp du ser (target, nameplates, musen) – nivå, elite,
+-- om den har mana (caster) och hur många du sett. Spells fylls på av NoteEnemyCast.
+local seenGUID = {}
+function FL.NoteEnemy(unit)
+  if not db or not unit or not UnitExists(unit) then return end
+  if UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return end
+  local guid = Safe(UnitGUID(unit))
+  local npc = NpcID(guid)
+  if not npc then return end
+  db.mobSpells = db.mobSpells or {}
+  local m = db.mobSpells[npc] or { spells = {} }
+  m.name = UnitName(unit) or m.name
+  local lvl = Safe(UnitLevel(unit))
+  if lvl and lvl > 0 then
+    m.lvlMin = math.min(m.lvlMin or lvl, lvl)
+    m.lvlMax = math.max(m.lvlMax or lvl, lvl)
+  end
+  local cls = UnitClassification(unit)
+  m.elite = (cls == "elite" or cls == "rareelite" or cls == "worldboss") or nil
+  m.rare = (cls == "rare" or cls == "rareelite") or nil
+  local maxMana = Safe(UnitPowerMax(unit, 0))
+  if UnitPowerType(unit) == 0 and maxMana and maxMana > 0 then m.mana = true end
+  m.creature = UnitCreatureType(unit) or m.creature
+  if guid and not seenGUID[guid] then
+    seenGUID[guid] = true
+    m.seen = (m.seen or 0) + 1
+  end
+  m.last = time()
+  db.mobSpells[npc] = m
+end
+
+-- Hur viktig är en fiende att döda först? helare > caster (mana) > övriga
+local function EnemyPriority(npc)
+  local m = db and db.mobSpells and db.mobSpells[npc]
+  if not m then return 0, nil end
+  local heals = false
+  for _, s in pairs(m.spells or {}) do if s.heal then heals = true break end end
+  if heals then return 3, "helar sig" end
+  if m.mana then return 2, "caster – har mana" end
+  return 0, nil
+end
+FL.EnemyPriority = EnemyPriority
+
+-- Slåss du mot flera? Föreslå att byta till den viktigaste (helare/caster)
+function FL.PrioritySuggestion()
+  if not db or db.usePriority == false or not UnitAffectingCombat("player") then return end
+  local enemies, seen = {}, {}
+  local function consider(unit)
+    if not UnitExists(unit) or UnitIsDead(unit) or UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return end
+    local guid = Safe(UnitGUID(unit))
+    if not guid or seen[guid] then return end
+    -- bara de som slåss med dig
+    local threat = UnitThreatSituation and Safe(UnitThreatSituation("player", unit))
+    if not threat and not UnitIsUnit(unit, "target") then return end
+    seen[guid] = true
+    local npc = NpcID(guid)
+    local score, why = EnemyPriority(npc)
+    local hp, max = Safe(UnitHealth(unit)), Safe(UnitHealthMax(unit))
+    enemies[#enemies + 1] = { unit = unit, name = UnitName(unit), score = score, why = why,
+      hp = (hp and max and max > 0) and hp / max or 1, isTarget = UnitIsUnit(unit, "target") }
+  end
+  consider("target")
+  for i = 1, 40 do consider("nameplate" .. i) end
+  if #enemies < 2 then return end
+  table.sort(enemies, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return a.hp < b.hp
+  end)
+  local best = enemies[1]
+  if best.isTarget or best.score == 0 then return end
+  local cur
+  for _, e in ipairs(enemies) do if e.isTarget then cur = e end end
+  if cur and cur.score >= best.score then return end
+  return best
+end
+
+-- En rad i musens tooltip på fiender: caster? helar sig? vad castar den?
+function FL.AddEnemyTooltip(tt, unit)
+  if not db or not unit or UnitIsPlayer(unit) or not UnitCanAttack("player", unit) then return end
+  local npc = NpcID(UnitGUID(unit))
+  local m = npc and db.mobSpells and db.mobSpells[npc]
+  if not m then return end
+  local parts = {}
+  local heals, others = {}, {}
+  for name, s in pairs(m.spells or {}) do
+    if s.heal then heals[#heals + 1] = name else others[#others + 1] = name end
+  end
+  if #heals > 0 then parts[#parts + 1] = "|cffff6666helar sig: " .. table.concat(heals, ", ") .. "|r" end
+  if m.mana then parts[#parts + 1] = "|cff66b3ffcaster (mana)|r" end
+  if #others > 0 then
+    local o = {}
+    for i = 1, math.min(3, #others) do o[i] = others[i] end
+    parts[#parts + 1] = "castar: " .. table.concat(o, ", ")
+  end
+  if #parts == 0 then return end
+  tt:AddLine("|cffff8844FightLog:|r " .. table.concat(parts, " · "), 1, 1, 1, true)
+  tt:Show()
+end
+
+-- Kända spells för din target (mest castade först)
+function FL.KnownEnemySpells()
+  if not db or not db.mobSpells or not UnitExists("target") then return end
+  local npc = NpcID(UnitGUID("target"))
+  local m = npc and db.mobSpells[npc]
+  if not m then return end
+  local list = {}
+  for name, s in pairs(m.spells) do list[#list + 1] = { name = name, n = s.n, heal = s.heal, id = s.id } end
+  table.sort(list, function(a, b)
+    if a.heal ~= b.heal then return a.heal end   -- helningar först
+    return a.n > b.n
+  end)
+  return list
+end
+
+-- Förslag: { id = avbrott att trycka nu } eller { tip = text } när inget är redo
+function FL.InterruptSuggestion()
+  if not db or db.useInterrupt == false then return end
+  local cast = TargetCast()
+  if not cast or not cast.interruptible then return end
+  local known, ready = {}, nil
+  local function consider(id, onBar)
+    local it = ParseInterrupt(id)
+    if not it then return end
+    known[#known + 1] = { it = it, onBar = onBar }
+    -- bara instants hinner avbryta; riktigt avbrott före stun
+    if it.cast == 0 and SpellReady(id) then
+      if not ready or (it.real and not ready.it.real) then ready = { it = it, onBar = onBar } end
+    end
+  end
+  local seen = {}
+  EachButton(function(b)
+    local id = ButtonSpell(b)
+    if id and not seen[id] then
+      seen[id] = true
+      consider(id, true)
+    end
+  end)
+  if not ready and FL.SpellbookIDs then
+    for _, id in ipairs(FL.SpellbookIDs()) do
+      if not seen[id] then consider(id, false) end
+    end
+  end
+  if ready then
+    return { id = ready.it.id, cast = cast, onBar = ready.onBar }
+  end
+  -- inget redo: tips
+  if #known > 0 then
+    local k = known[1].it
+    local usable = (C_Spell and C_Spell.IsSpellUsable and C_Spell.IsSpellUsable(k.id))
+      or (IsUsableSpell and IsUsableSpell(k.id))
+    if not usable and not OnCooldown(k.id) then
+      return { cast = cast, tip = "byt form och använd " .. k.name .. " (t.ex. Bear Form » Bash)", tipId = k.id }
+    end
+    return { cast = cast, tip = k.name .. " är inte redo – slå hårt med instants så dör den innan helningen gör skillnad", tipId = k.id }
+  end
+  if cast.heal then
+    return { cast = cast, tip = "du har inget avbrott – slå hårt med instants, eller rota/stunna om du kan" }
+  end
+end
+
+-- sim.virtual = räkna ut en ordning utan target (för Spells-fliken): full resurs,
+-- mobben börjar långt bort, inget känt liv.
+local function Recommend(sim)
+  local virtual = sim and sim.virtual
+  if not db or (not db.advisor and not virtual) then return end
+  local guid, hp, hpMax
+  if not virtual then
+    if not UnitExists("target") or UnitIsDead("target") or not UnitCanAttack("player", "target") then return end
+    guid = Safe(UnitGUID("target"))
+    hp, hpMax = Safe(UnitHealth("target")), Safe(UnitHealthMax("target"))
+    if hpMax == 100 then hp = nil end   -- bara procent: riktigt liv okänt
+    if hp and sim then hp = hp - sim.dmg end
+    if hp and hp <= 0 then return end   -- mobben är (troligen) död innan dess
+  end
+  local cp = sim and sim.cp or Safe(GetComboPoints and GetComboPoints("player", "target")) or 0
+
+  local cands = {}
+  for _, s in ipairs(BarSpells()) do
+    local onCd = sim and sim.used[s.id] and BaseCooldown(s.id) > GCD   -- använd tidigare i kön
+    if not onCd and SpellReady(s.id) then
+      local total, direct = SpellTotal(s, guid, sim)
+      local ok = total > 0
+      -- finishers först med 4+ combo points, eller om de dödar direkt
+      if s.finisher and cp < 4 and not (hp and direct >= hp) then ok = false end
+      if ok then
+        cands[#cands + 1] = {
+          id = s.id, data = s, cost = s.cost, ptype = s.ptype, cast = s.cast, direct = direct, total = total,
+          dps = total / s.time, dpr = s.cost > 0 and total / s.cost or 1e9,
+        }
+      end
+    end
+  end
+  if #cands == 0 then return end
+
+  -- Avslutare: billigaste instant som dödar direkt
+  if hp then
+    local kill
+    for _, c in ipairs(cands) do
+      if c.cast == 0 and c.direct >= hp and (not kill or c.cost < kill.cost) then kill = c end
+    end
+    if kill then return kill.id, "finish", kill end
+  end
+
+  -- Kontroll: rota mobben precis innan den når dig (eller när den står vid dig)
+  local root = RootSuggestion(sim, guid)
+  if root then
+    return root.id, "control", {
+      id = root.id, direct = 0, cost = root.cost,
+      data = { name = root.name, cost = root.cost, cast = root.cast, onBar = root.onBar, root = true, dur = root.dur },
+    }
+  end
+
+  -- Avstånd: långt bort = gratis tid för cast-spells; nära = instants undviker pushback.
+  -- Bara när det finns både spells med cast-tid och instants att välja mellan.
+  local far
+  if sim then far = sim.farLeft > 0 else far = TargetFar() end
+  local hasCast, hasInstant = false, false
+  for _, c in ipairs(cands) do
+    if c.cast > 0 then hasCast = true else hasInstant = true end
+  end
+  if hasCast and hasInstant then
+    for _, c in ipairs(cands) do
+      local f = 1
+      if far then
+        -- långt bort: cast-tid (och helst restid) först, DoT/instants sparas tills mobben är nära
+        if c.cast > 0 then f = TRAVEL[c.data.name] and 1.6 or 1.4
+        elseif c.data.dot then f = 0.5 else f = 0.8 end
+      elseif UnitAffectingCombat("player") then
+        if c.cast > 0 then f = 0.75 else f = 1.25 end   -- pushback gör casts långsammare
+      end
+      c.dps, c.dpr = c.dps * f, c.dpr * f
+    end
+  end
+
+  -- Dina actionbars först: en spell som bara finns i spellbooken väljs bara
+  -- om den är minst 15 % bättre än det bästa du har på knapparna.
+  local function pick(field)
+    local best, barBest
+    for _, c in ipairs(cands) do
+      if not best or c[field] > best[field] then best = c end
+      if c.data.onBar and (not barBest or c[field] > barBest[field]) then barBest = c end
+    end
+    if best and not best.data.onBar and barBest and barBest[field] >= best[field] * 0.85 then
+      return barBest
+    end
+    return best
+  end
+  local fast, cheap = pick("dps"), pick("dpr")
+
+  local ptype = UnitPowerType("player")
+  local cur, max = Safe(UnitPower("player", ptype)) or 0, Safe(UnitPowerMax("player", ptype)) or 0
+  if virtual then cur = max end   -- uträknad ordning: börja med full resurs
+  if sim then cur = math.max(0, cur - sim.spent) end
+  -- Räcker resursen inte till något i kön längre: föreslå ändå den billigaste,
+  -- markerad som "vänta" (manan/energyn fylls på), i stället för att sluta
+  if sim and fast.cost > cur and cheap.cost > cur then
+    return cheap.id, "mana", cheap, true
+  end
+  local enough
+  if ptype == MANA then
+    -- Mana: räcker den för att döda mobben med snabbaste spellen?
+    if hp then
+      enough = math.ceil(hp / math.max(1, fast.total)) * fast.cost <= cur
+    else
+      enough = max > 0 and cur / max >= 0.5
+    end
+  else
+    -- Rage/energy fylls på av sig själv: snabbast när du är nära fullt, annars mest per poäng
+    enough = max > 0 and cur / max >= 0.8
+  end
+  if enough then return fast.id, "fast", fast end
+  return cheap.id, "mana", cheap
+end
+
+-- Kön: nu + de nästa, genom att "låtsas" använda attackerna i tur och ordning.
+-- virtual = uträknad ordning utan target (full resurs, mobben börjar långt bort).
+local function RecommendQueue(n, virtual)
+  local queue = {}
+  local sim = {
+    virtual = virtual,
+    cp = virtual and 0 or Safe(GetComboPoints and GetComboPoints("player", "target")) or 0,
+    spent = 0, dmg = 0, dots = {}, used = {},
+    -- mobben springer mot dig: räkna med ungefär två casts innan den är framme
+    farLeft = (virtual or TargetFar()) and 2 or 0,
+  }
+  local id, mode, c, wait
+  if virtual then id, mode, c, wait = Recommend(sim) else id, mode, c, wait = Recommend(nil) end
+  if not id then return queue end
+  local usesCP = UnitPowerType("player") == 3   -- energy-klasser (rogue, Cat) bygger combo points
+  local waiting = false
+  while id and #queue < n do
+    waiting = waiting or wait or false   -- när resursen tagit slut får resten av kön "vänta"
+    queue[#queue + 1] = { id = id, mode = mode, wait = waiting, far = sim.farLeft > 0,
+      onBar = c.data.onBar }
+    local d = c.data
+    -- räknar vi med att vänta in resurs: börja om från noll i stället för att gå minus
+    if wait then sim.spent = 0 end
+    sim.spent = sim.spent + (d.cost or 0)
+    sim.dmg = sim.dmg + (c.direct or 0)
+    sim.used[id] = true
+    if d.dot then sim.dots[d.name] = true end
+    if d.finisher then sim.cp = 0 elseif usesCP then sim.cp = math.min(5, sim.cp + 1) end
+    -- Hur mycket av mobbens "springtid" går åt?
+    --  cast-tid + restid: träffen landar sent, du hinner börja nästa cast medan den flyger
+    --  cast-tid utan restid: en hel cast
+    --  instant: träffar direkt – mobben börjar springa, men du hinner oftast en cast till
+    if d.root then
+      -- rotad: mobben står kvar på avstånd – ungefär en cast per 2 s av rotens tid
+      sim.rooted = true
+      sim.farLeft = math.max(1, math.floor((d.dur or 10) / 2))
+    elseif (d.cast or 0) > 0 then
+      sim.farLeft = sim.farLeft - (TRAVEL[d.name] and 0.75 or 1)
+    else
+      sim.farLeft = sim.farLeft - 0.5
+    end
+    id, mode, c, wait = Recommend(sim)
+  end
+  return queue
+end
+FL.RecommendQueue = RecommendQueue
+
+local GLOW_COLOR = { fast = { 0.3, 1, 0.4 }, mana = { 0.4, 0.7, 1 }, finish = { 1, 0.82, 0.2 }, control = { 0.8, 0.5, 1 },
+  interrupt = { 1, 0.25, 0.2 } }
+
+local function Glow(b)
+  if not b.flGlow then
+    local w = b:GetWidth()
+    local t = b:CreateTexture(nil, "OVERLAY", nil, 7)
+    t:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    t:SetBlendMode("ADD")
+    t:SetSize(w * 1.9, w * 1.9)
+    t:SetPoint("CENTER")
+    local ag = t:CreateAnimationGroup()
+    ag:SetLooping("BOUNCE")
+    local a = ag:CreateAnimation("Alpha")
+    a:SetFromAlpha(1)
+    a:SetToAlpha(0.35)
+    a:SetDuration(0.6)
+    t.ag = ag
+    t:Hide()
+    b.flGlow = t
+  end
+  return b.flGlow
+end
+
+local function UpdateAdvisor()
+  local queue = RecommendQueue(8)   -- längre kö så att upprepningar kan visas som "×4"
+  local id, mode = queue[1] and queue[1].id, queue[1] and queue[1].mode
+  -- Castar targeten? Då går avbrottet före allt annat (knappen lyser rött)
+  local intr = db and db.advisor and FL.InterruptSuggestion()
+  advice.interrupt = intr
+  if intr and intr.id then id, mode = intr.id, "interrupt" end
+  advice.id, advice.mode, advice.queue = id, mode, queue
+  if FL.UpdateQueueFrame then FL.UpdateQueueFrame(queue) end
+  EachButton(function(b)
+    local on = id and ButtonSpell(b) == id
+    if on then
+      local t = Glow(b)
+      local c = GLOW_COLOR[mode]
+      t:SetVertexColor(c[1], c[2], c[3])
+      if not t:IsShown() then
+        t:Show()
+        t.ag:Play()
+      end
+    elseif b.flGlow and b.flGlow:IsShown() then
+      b.flGlow.ag:Stop()
+      b.flGlow:Hide()
+    end
+  end)
+end
+FL.UpdateAdvisor = UpdateAdvisor
+FL.Advice = advice
+
+------------------------------------------------------------------------
+-- Kö-rutan nära karaktären (enkel text med ikon):
+--   buffar att fixa (helst före fight), cooldowns att använda,
+--   nästa attacker ("Wrath ×4") och dina senaste attacker
+------------------------------------------------------------------------
+local QF
+local history = {}             -- { id, t, advised }, senaste först
+local HISTORY_SECONDS = 20     -- så länge "Gjort" syns efter senaste attacken
+local BUFF_WARN = 120          -- påminn när en buff har mindre än så här kvar (sekunder)
+local MODE_SHORT = { fast = "snabbast", mana = "spara resurs", finish = "avsluta!", control = "håll den borta" }
+local MODE_COLOR = { fast = "|cff4dff66", mana = "|cff66b3ff", finish = "|cffffd133", control = "|cffcc88ff" }
+
+local function SpellIcon(id)
+  if id == 0 then return MELEE_ICON end
+  local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)
+  if not icon and GetSpellTexture then icon = GetSpellTexture(id) end
+  if not icon and GetSpellInfo then icon = select(3, GetSpellInfo(id)) end
+  return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function IconText(id, size)
+  return "|T" .. SpellIcon(id) .. ":" .. (size or 18) .. ":" .. (size or 18) .. ":0:0:64:64:5:59:5:59|t "
+end
+
+function FL.NoteHistory(id)
+  if not (UnitAffectingCombat("player") or (UnitExists("target") and UnitCanAttack("player", "target"))) then return end
+  -- vad rådgivaren föreslog precis innan (för ✓/✗)
+  table.insert(history, 1, { id = id, t = GetTime(), advised = advice.id })
+  if #history > 8 then table.remove(history) end
+end
+
+-- Kortkommandot för en spell, läst från knappen på din actionbar
+local function Keybind(id)
+  local key
+  EachButton(function(b)
+    if key or ButtonSpell(b) ~= id then return end
+    local hk = b.HotKey or (b:GetName() and _G[b:GetName() .. "HotKey"])
+    local t = hk and hk:GetText()
+    if t and t ~= "" and t ~= RANGE_INDICATOR then key = t end
+  end)
+  return key
+end
+
+-- Alla spells på dina actionbars (även buffar och cooldowns)
+local function AllBarSpellIDs()
+  local seen, out = {}, {}
+  EachButton(function(b)
+    local id = ButtonSpell(b)
+    if id and not seen[id] then
+      seen[id] = true
+      out[#out + 1] = id
+    end
+  end)
+  return out
+end
+
+-- Buff: hjälpande spell som varar minuter ("... for 30 min.") – t.ex. Mark of the Wild, Thorns
+-- Burst-cooldown: hjälpande spell med lång cooldown som ökar skada/crit en kort stund – t.ex. Elune's Light
+local kinds = {}
+local function SpellKind(id)
+  if kinds[id] ~= nil then return kinds[id] or nil end
+  local d = SpellDesc(id)
+  if not d or d == "" then return nil end
+  d = d:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+  local k = false
+  if IsHarmful(id) and d:find("seal") and (d:find("unleash") or d:find("judge")) then
+    -- Judgement (Paladin): slår ut din aktiva Seal på fienden
+    k = { kind = "judge", name = SpellBaseName(id) }
+  elseif not IsHarmful(id) and d:find("only one seal") then
+    -- Seal (Paladin): kort stridsbuff som alltid ska vara på när du slåss
+    k = { kind = "seal", name = SpellBaseName(id), dur = tonumber(d:match("for (%d+) sec")) or 30 }
+  elseif not IsHarmful(id) and d:find("only one aura") then
+    -- Aura (Paladin): ligger på tills du byter, en åt gången
+    k = { kind = "aura", name = SpellBaseName(id) }
+  elseif not IsHarmful(id) then
+    local mins = tonumber(d:match("for (%d+) min") or d:match("lasts (%d+) min"))
+    local secs = tonumber(d:match("for (%d+) sec"))
+    -- Buff att påminna om: varar minst 5 min och stärker något
+    -- (inte Battle Shout på 2 min, inte Unending Breath/Water Walking)
+    local strengthens = d:find("increas") or d:find("armor") or d:find("damage") or d:find("resist")
+    if mins and mins >= 5 and strengthens then
+      k = { kind = "buff", name = SpellBaseName(id), dur = mins * 60 }
+    elseif secs and BaseCooldown(id) >= 60 and d:find("increases")
+        and (d:find("critical") or d:find("damage") or d:find("attack") or d:find("haste") or d:find("spell")) then
+      k = { kind = "burst", name = SpellBaseName(id), dur = secs }
+    end
+  end
+  kinds[id] = k
+  return k or nil
+end
+
+-- Buffarnas tid kvar. Utanför strid läses de på riktigt; i strid gömmer
+-- Forever dina buffar, så då gäller det vi såg senast + dina egna casts.
+local buffEnd = {}             -- [namn] = GetTime() när buffen går ut
+
+local function ReadPlayerBuff(name)
+  if AuraUtil and AuraUtil.FindAuraByName then
+    local ok, aName, _, _, _, dur, expires = pcall(AuraUtil.FindAuraByName, name, "player", "HELPFUL")
+    if ok then
+      expires = Safe(expires)
+      if not aName then return false end
+      if expires and expires > 0 then return expires end
+      return GetTime() + 3600   -- ingen tidsgräns
+    end
+  end
+  for i = 1, 40 do
+    local aName, _, _, _, dur, expires = UnitBuff("player", i)
+    if not aName then return false end
+    if Safe(aName) == name then
+      expires = Safe(expires)
+      return (expires and expires > 0) and expires or (GetTime() + 3600)
+    end
+  end
+  return false
+end
+
+local lastBuffScan = 0
+local function ScanBuffs(buffs)
+  if UnitAffectingCombat("player") or GetTime() - lastBuffScan < 1 then return end
+  lastBuffScan = GetTime()
+  for _, b in ipairs(buffs) do
+    local r = ReadPlayerBuff(b.name)
+    if r == false then buffEnd[b.name] = nil elseif r then buffEnd[b.name] = r end
+  end
+end
+
+local sealEnd = 0              -- när din Seal går ut (egna casts; buffar göms i strid)
+function FL.NoteBuffCast(id)
+  local k = SpellKind(id)
+  if FL.BarCast then FL.BarCast(id, k) end
+  if k and k.kind == "seal" then sealEnd = GetTime() + k.dur return end
+  -- I Forever ligger Sealen kvar efter Judgement. Bara om FightLog sett att den
+  -- försvinner (db.judgeConsumes, lärs in utanför strid) räknas den som slut.
+  if k and k.kind == "judge" then
+    if db.judgeConsumes then sealEnd = 0 end
+    return
+  end
+  if k and k.kind == "buff" and (not UnitExists("target") or UnitIsUnit("target", "player") or not UnitIsFriend("player", "target")) then
+    buffEnd[k.name] = GetTime() + k.dur
+  end
+end
+
+-- Alla aktiva (inte passiva) spells du har lärt dig, från spellbooken.
+-- Byggs om när spellbooken ändras (ny spell/rank, ny nivå).
+local bookIDs
+local function SpellbookIDs()
+  if bookIDs then return bookIDs end
+  bookIDs = {}
+  local function add(id, passive)
+    if id and not passive then bookIDs[#bookIDs + 1] = id end
+  end
+  if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemInfo then
+    -- nyare klienter
+    for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+      local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
+      if info and not info.shouldHide then
+        for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+          local item = C_SpellBook.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
+          if item and item.itemType == Enum.SpellBookItemType.Spell then add(item.spellID, item.isPassive) end
+        end
+      end
+    end
+  elseif GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
+    -- Classic-klienter
+    for tab = 1, GetNumSpellTabs() do
+      local _, _, offset, num = GetSpellTabInfo(tab)
+      for i = offset + 1, offset + num do
+        local kind, id = GetSpellBookItemInfo(i, BOOKTYPE_SPELL or "spell")
+        if kind == "SPELL" then add(id, IsPassiveSpell and IsPassiveSpell(i, BOOKTYPE_SPELL or "spell")) end
+      end
+    end
+  end
+  return bookIDs
+end
+
+FL.SpellbookIDs = SpellbookIDs
+
+function FL.ClearKindCache()
+  wipe(kinds)
+  bookIDs = nil
+end
+
+------------------------------------------------------------------------
+-- Buff-timrar: en bar per buff du själv kan sätta (Seal, Blessing, Mark of
+-- the Wild …). Baren fylls från vänster till höger medan tiden går – full
+-- bar = slut, då blinkar den rött "SÄTT IGEN" tills du kastar om den.
+-- Utanför strid läses buffarna på riktigt; i strid gömmer Forever dem, så då
+-- räknar vi från dina egna casts.
+------------------------------------------------------------------------
+local timers = {}              -- [namn] = { id, icon, dur, expires }
+local BAR_W, BAR_H, BAR_MAX = 190, 16, 8
+local EXPIRED_KEEP = 120       -- så länge en slut-bar ligger kvar (sek)
+local bookNames, bookNamesFor = {}, nil
+local BF
+
+local function KnownByName(name)
+  local ids = SpellbookIDs()
+  if bookNamesFor ~= ids then
+    wipe(bookNames)
+    for _, id in ipairs(ids) do bookNames[SpellBaseName(id)] = id end
+    bookNamesFor = ids
+  end
+  return bookNames[name]
+end
+
+-- Hur länge en hjälpande spell varar ("for 30 sec", "for 5 min"), nil om ingen tid
+local function BuffDuration(id)
+  if IsHarmful(id) then return nil end
+  local d = SpellDesc(id)
+  if not d or d == "" then return nil end
+  d = d:lower()
+  local m = tonumber(d:match("for (%d+) min") or d:match("lasts (%d+) min"))
+  if m then return m * 60 end
+  local s = tonumber(d:match("for (%d+) sec") or d:match("lasts (%d+) sec"))
+  if s and s >= 5 then return s end
+end
+
+function FL.BarCast(id, k)
+  if k and k.kind == "judge" then
+    -- Förbrukar Judgement Sealen? Lärs in (se ScanOwnBuffs). Forever: nej.
+    for _, t in pairs(timers) do
+      if t.seal then
+        t.judgedAt = GetTime()
+        if db.judgeConsumes then t.expires = GetTime() end
+      end
+    end
+    return
+  end
+  local onOther = UnitExists("target") and not UnitIsUnit("target", "player") and UnitIsFriend("player", "target")
+  if onOther then return end   -- buff på en kompis: inte din timer
+  local dur = (k and k.dur) or BuffDuration(id)
+  if not dur then return end
+  local name = SpellBaseName(id)
+  timers[name] = { id = id, icon = SpellIcon(id), dur = dur, expires = GetTime() + dur,
+    seal = k and k.kind == "seal" }
+end
+
+local lastBarScan = 0
+
+-- Gå igenom dina buffar. Nyare API först (C_UnitAuras), annars UnitBuff.
+-- Värden som Forever gömmer ("secret") hoppas över i stället för att stoppa loopen.
+-- Svarar hur många buffar som gick att läsa.
+local function EachPlayerBuff(fn)
+  local readable = 0
+  for i = 1, 40 do
+    local name, icon, dur, expires, source, spellId
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+      local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+      if not ok or not a then break end
+      name, icon, dur, expires, source, spellId = a.name, a.icon, a.duration, a.expirationTime, a.sourceUnit, a.spellId
+    elseif UnitBuff then
+      local ok, n, ic, _, _, du, ex, so, _, _, sid = pcall(UnitBuff, "player", i)
+      if not ok or n == nil then break end
+      name, icon, dur, expires, source, spellId = n, ic, du, ex, so, sid
+    else
+      break
+    end
+    name = Safe(name)
+    if name then
+      readable = readable + 1
+      fn(name, Safe(icon), Safe(dur), Safe(expires), Safe(source), Safe(spellId))
+    end
+  end
+  return readable
+end
+
+local function ScanOwnBuffs()
+  if UnitAffectingCombat("player") or GetTime() - lastBarScan < 0.5 then return end
+  lastBarScan = GetTime()
+  local now, seen = GetTime(), {}
+  local readable = EachPlayerBuff(function(name, icon, dur, expires, source, spellId)
+    local bookId = KnownByName(name)
+    if not bookId and spellId and IsPlayerSpell and IsPlayerSpell(spellId) then bookId = spellId end
+    seen[name] = true   -- alla buffar vi kan läsa (även elixir/mat som har en timer)
+    local t0 = timers[name]
+    -- Sealen satt kvar efter en Judgement som borde ha gått ut ännu? Då förbrukas den inte
+    if t0 and t0.seal and t0.judgedAt then db.judgeConsumes = false end
+    if not bookId and t0 then bookId = t0.id end   -- elixir m.m. som du själv startade
+    if bookId and dur and dur > 0 and expires and expires > now and (not source or source == "player") then
+      local t = timers[name]
+      local k = SpellKind(bookId)
+      timers[name] = { id = spellId or bookId, icon = icon or SpellIcon(bookId), dur = dur, expires = expires,
+        seal = (t and t.seal) or (k and k.kind == "seal") }
+    end
+  end)
+  -- Borta fast tiden inte gått ut (avbruten, dispel, dog): räkna som slut nu.
+  -- Bara om vi faktiskt kunde läsa buffarna – annars litar vi på dina casts.
+  if readable == 0 then return end
+  for name, t in pairs(timers) do
+    if not seen[name] and t.expires > now then
+      -- Sealen försvann direkt efter Judgement: då förbrukar Judgement den
+      if t.seal and t.judgedAt then db.judgeConsumes = true end
+      t.expires = now
+    end
+    t.judgedAt = nil
+  end
+end
+
+function FL.BuffTimerEnd(name)
+  local t = timers[name]
+  return t and t.expires
+end
+
+local function CreateBuffBars()
+  local f = CreateFrame("Frame", "FightLogBuffBars", UIParent)
+  f:SetSize(BAR_W + BAR_H + 4, BAR_H)
+  f:SetFrameStrata("MEDIUM")
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  -- Shift + vänsterklick och dra flyttar barerna (vanligt klick går rakt igenom)
+  f:SetScript("OnDragStart", function(self)
+    if IsShiftKeyDown() or self.unlocked then
+      self.dragging = true
+      self:StartMoving()
+    end
+  end)
+  f:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    self.dragging = false
+    -- sparas från nederkanten: Sealen (kortast tid) ligger längst ner och står still
+    db.barPos2 = { x = self:GetLeft(), y = self:GetBottom() }
+    self:ClearAllPoints()
+    self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.barPos2.x, db.barPos2.y)
+  end)
+  f:ClearAllPoints()
+  if db.barPos2 then
+    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.barPos2.x, db.barPos2.y)
+  else
+    f:SetPoint("BOTTOMRIGHT", UIParent, "CENTER", -60, -120)   -- till vänster om kö-rutan
+  end
+  f.unlockBg = f:CreateTexture(nil, "BACKGROUND")
+  f.unlockBg:SetAllPoints()
+  f.unlockBg:SetColorTexture(1, 0.55, 0.2, 0.35)
+  f.unlockBg:Hide()
+  f.bars = {}
+  return f
+end
+
+local function BarRow(i)
+  local b = BF.bars[i]
+  if b then return b end
+  b = CreateFrame("StatusBar", nil, BF)
+  b:SetSize(BAR_W, BAR_H)
+  b:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  b:SetMinMaxValues(0, 1)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.bg:SetColorTexture(0, 0, 0, 0.55)
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetSize(BAR_H, BAR_H)
+  b.icon:SetPoint("RIGHT", b, "LEFT", -3, 0)
+  b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  b.name = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.name:SetPoint("LEFT", b, "LEFT", 4, 0)
+  b.name:SetShadowOffset(1, -1)
+  b.time = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.time:SetPoint("RIGHT", b, "RIGHT", -4, 0)
+  b.time:SetShadowOffset(1, -1)
+  BF.bars[i] = b
+  return b
+end
+
+local function TimeText(s)
+  if s >= 60 then return string.format("%d:%02d", math.floor(s / 60), math.floor(s % 60)) end
+  return string.format("%d s", math.ceil(s))
+end
+
+function FL.UpdateBuffBars()
+  if not db then return end
+  if db.buffBars == false then
+    if BF then BF:Hide() end
+    return
+  end
+  ScanOwnBuffs()
+  BF = BF or CreateBuffBars()
+  local now, list = GetTime(), {}
+  for name, t in pairs(timers) do
+    if now - t.expires > EXPIRED_KEEP then
+      timers[name] = nil
+    else
+      -- alla bars är lika långa: 30 s och 1 h fylls lika långt, 1 h tar bara längre tid
+      list[#list + 1] = { name = name, t = t, left = t.expires - now }
+    end
+  end
+  -- kortast tid längst ner (närmast karaktären), längre buffar ovanför
+  table.sort(list, function(a, b) return a.left < b.left end)
+  local n = math.min(#list, BAR_MAX)
+  for i = 1, n do
+    local e, b = list[i], BarRow(i)
+    local t = e.t
+    b:ClearAllPoints()
+    b:SetPoint("BOTTOMRIGHT", BF, "BOTTOMRIGHT", 0, (i - 1) * (BAR_H + 3))
+    b.icon:SetTexture(t.icon)
+    if e.left <= 0 then
+      -- slut: full röd bar som blinkar
+      b:SetValue(1)
+      b:SetStatusBarColor(0.9, 0.15, 0.15)
+      b:SetAlpha(0.55 + 0.45 * math.abs(math.sin(now * 4)))
+      b.name:SetText("|cffffffff" .. e.name .. "|r")
+      b.time:SetText("|cffffd133SÄTT IGEN|r")
+    else
+      local frac = 1 - e.left / t.dur          -- fylls vänster » höger
+      b:SetValue(math.max(0, math.min(1, frac)))
+      b:SetAlpha(1)
+      if e.left <= math.min(10, t.dur * 0.25) then b:SetStatusBarColor(1, 0.55, 0.15)   -- snart slut: orange
+      else b:SetStatusBarColor(0.25, 0.75, 0.4) end
+      b.name:SetText(e.name)
+      b.time:SetText(TimeText(e.left))
+    end
+    b:Show()
+  end
+  for i = n + 1, #BF.bars do BF.bars[i]:Hide() end
+  BF:SetHeight(math.max(BAR_H, n * (BAR_H + 3)))
+  BF:SetShown(n > 0 or BF.unlocked)
+  -- musen fångas bara när Shift hålls nere (eller i flytt-läget), annars klickar du igenom
+  local wantMouse = BF.unlocked or BF.dragging or IsShiftKeyDown()
+  if BF.mouseOn ~= wantMouse then
+    BF.mouseOn = wantMouse
+    BF:EnableMouse(wantMouse)
+  end
+end
+
+function FL.SetBarsUnlocked(on)
+  if not BF then BF = CreateBuffBars() end
+  BF.unlocked = on
+  BF.unlockBg:SetShown(on)
+  FL.UpdateBuffBars()
+end
+
+function FL.ResetBarPos()
+  db.barPos2 = nil
+  if BF then
+    BF:ClearAllPoints()
+    BF:SetPoint("BOTTOMRIGHT", UIParent, "CENTER", -60, -120)
+  end
+end
+
+-- Rader att visa: { text, font }
+local function BuildRows(queue)
+  local rows = {}
+  local inCombat = UnitAffectingCombat("player")
+  local hasEnemy = UnitExists("target") and not UnitIsDead("target") and UnitCanAttack("player", "target")
+  local buffs, bursts = {}, {}
+  -- Cooldowns: från dina bars. Buffar: från bars OCH hela spellbooken.
+  local onBar, buffSeen = {}, {}
+  for _, id in ipairs(AllBarSpellIDs()) do
+    onBar[id] = true
+    local k = SpellKind(id)
+    if k and k.kind == "buff" then
+      buffs[#buffs + 1] = { id = id, name = k.name, onBar = true }
+      buffSeen[k.name] = true
+    elseif k and k.kind == "burst" then bursts[#bursts + 1] = { id = id, name = k.name } end
+  end
+  -- Paladin: Seal / Judgement / Aura – helst den du har på en knapp, annars från spellbooken
+  local seal, judge, auras = nil, nil, {}
+  local function noteKind(id, bar)
+    local k = SpellKind(id)
+    if not k then return end
+    if k.kind == "seal" and (not seal or (bar and not seal.onBar)) then seal = { id = id, name = k.name, onBar = bar }
+    elseif k.kind == "judge" and (not judge or (bar and not judge.onBar)) then judge = { id = id, name = k.name, onBar = bar }
+    elseif k.kind == "aura" then auras[#auras + 1] = { id = id, name = k.name, onBar = bar } end
+  end
+  for _, id in ipairs(AllBarSpellIDs()) do noteKind(id, true) end
+  for _, id in ipairs(SpellbookIDs()) do noteKind(id, false) end
+  for _, id in ipairs(SpellbookIDs()) do
+    local k = SpellKind(id)
+    if k and k.kind == "buff" and not buffSeen[k.name] then
+      buffs[#buffs + 1] = { id = id, name = k.name, onBar = false }
+      buffSeen[k.name] = true
+    end
+  end
+  ScanBuffs(buffs)
+
+  -- 0) AVBRYT! – targeten castar (helar sig själv = viktigast)
+  local intr = advice.interrupt
+  if intr then
+    local what = intr.cast.heal and ("|cffff6666helar sig: " .. intr.cast.name .. "|r") or ("castar " .. intr.cast.name)
+    if intr.id then
+      local key = Keybind(intr.id)
+      rows[#rows + 1] = { IconText(intr.id, 24) .. "|cffff4433AVBRYT! " .. SpellBaseName(intr.id) .. "|r" ..
+        (key and ("  |cffbbbbbb[" .. key .. "]|r") or "") ..
+        (intr.onBar == false and "  |cffffaa55(spellbook)|r" or "") .. "  |cffcccccc– mobben " .. what .. "|r",
+        GameFontNormalLarge }
+    elseif intr.tip then
+      rows[#rows + 1] = { (intr.tipId and IconText(intr.tipId, 20) or "") .. "|cffff8866Mobben " .. what .. "|r  |cffcccccc– " ..
+        intr.tip .. "|r", GameFontNormal }
+    end
+  end
+
+  -- 0a) Flera fiender: döda helaren/castern först
+  local prio = FL.PrioritySuggestion()
+  if prio then
+    rows[#rows + 1] = { "|cffff9933Prioritera: " .. (prio.name or "?") .. "|r  |cffcccccc(" .. (prio.why or "") ..
+      ") – byt target till den|r", GameFontNormal }
+  end
+
+  -- 0b) Kända attacker för den här sortens mob (självlärt), när den inte castar just nu
+  if not intr and UnitExists("target") and UnitCanAttack("player", "target") and not UnitIsDead("target") then
+    local known = FL.KnownEnemySpells()
+    if known and #known > 0 then
+      local parts, heals = {}, false
+      for i = 1, math.min(3, #known) do
+        local k = known[i]
+        parts[i] = (k.id and IconText(k.id, 14) or "") .. (k.heal and ("|cffff6666" .. k.name .. " (helar sig!)|r") or k.name)
+        if k.heal then heals = true end
+      end
+      local advice2 = ""
+      if heals then
+        -- finns ett avbrott?
+        local intrName
+        EachButton(function(b)
+          local id = ButtonSpell(b)
+          if not intrName and id and ParseInterrupt(id) then intrName = SpellBaseName(id) end
+        end)
+        advice2 = intrName and ("  |cffcccccc– ha " .. intrName .. " redo|r") or "  |cffcccccc– döda den snabbt|r"
+      end
+      rows[#rows + 1] = { "|cff888888Kända attacker:|r " .. table.concat(parts, ", ") .. advice2, GameFontHighlightSmall }
+    end
+  end
+
+  -- 0) PROC! – spelet säger att en attack/spell har proccat och kan användas nu
+  for id in pairs(FL.procs or {}) do
+    local key = Keybind(id)
+    rows[#rows + 1] = { IconText(id, 22) .. "|cffffd133PROC! " .. SpellBaseName(id) .. " – använd nu|r" ..
+      (key and ("  |cffbbbbbb[" .. key .. "]|r") or ""), GameFontNormalLarge }
+  end
+
+  -- 1) Buffar att fixa – före fight (inte mitt i, då kostar det en GCD)
+  if not inCombat then
+    local seenName = {}
+    for _, b in ipairs(buffs) do
+      if not seenName[b.name] then
+        seenName[b.name] = true
+        local e = buffEnd[b.name]
+        local left = e and (e - GetTime())
+        if not left or left <= 0 then
+          rows[#rows + 1] = { IconText(b.id) .. "|cffffd133" .. b.name .. "|r  |cffff6666saknas – sätt den nu|r" ..
+            (b.onBar and "" or "  |cff888888(spellbook)|r"), GameFontNormal }
+        elseif left < (db.buffWarn or BUFF_WARN) then
+          rows[#rows + 1] = { IconText(b.id) .. "|cffffd133" .. b.name .. string.format("|r  |cffffaa55går ut om %d:%02d|r",
+            math.floor(left / 60), math.floor(left % 60)), GameFontNormal }
+        end
+      end
+    end
+  end
+
+  -- 1b) Paladin: ingen aura på (läses utanför strid; i strid ligger den kvar ändå)
+  if not inCombat and #auras > 0 then
+    local any = false
+    for _, a in ipairs(auras) do
+      if ReadPlayerBuff(a.name) then any = true break end
+    end
+    if not any then
+      local a = auras[1]
+      for _, x in ipairs(auras) do if x.onBar then a = x break end end
+      rows[#rows + 1] = { IconText(a.id) .. "|cffffd133Ingen aura på|r  |cffcccccc– sätt " .. a.name .. "|r" ..
+        (a.onBar and "" or "  |cff888888(spellbook)|r"), GameFontNormal }
+    end
+  end
+
+  -- 1c) Paladin: Seal på före/under fight, Judgement när Sealen sitter, sedan ny Seal
+  if seal and hasEnemy then
+    if not inCombat then
+      -- utanför strid kan vi läsa buffen på riktigt
+      local e = ReadPlayerBuff(seal.name)
+      if e then sealEnd = e end            -- gick den inte att läsa: lita på ditt cast
+    end
+    -- buff-timern vet också när Sealen går ut (läst eller från ditt cast)
+    local te = FL.BuffTimerEnd and FL.BuffTimerEnd(seal.name)
+    if te and te > sealEnd then sealEnd = te end
+    local key = Keybind(seal.id)
+    if sealEnd <= GetTime() then
+      rows[#rows + 1] = { IconText(seal.id, 22) .. "|cffffd133Sätt " .. seal.name .. "|r" ..
+        (key and ("  |cffbbbbbb[" .. key .. "]|r") or "") ..
+        (seal.onBar and "" or "  |cffffaa55(spellbook – lägg den på en knapp)|r") ..
+        "  |cffcccccc– ingen Seal aktiv|r", GameFontNormal }
+    elseif judge and SpellReady(judge.id) and inCombat then
+      local jkey = Keybind(judge.id)
+      rows[#rows + 1] = { IconText(judge.id, 22) .. "|cffffd133" .. judge.name .. "|r" ..
+        (jkey and ("  |cffbbbbbb[" .. jkey .. "]|r") or "") ..
+        (db.judgeConsumes and ("  |cffcccccc– sedan " .. seal.name .. " igen|r") or "  |cffcccccc– Sealen sitter kvar|r"),
+        GameFontNormal }
+    end
+  end
+
+  -- 2) Cooldowns att använda när du slåss
+  if hasEnemy then
+    for _, b in ipairs(bursts) do
+      if SpellReady(b.id) then
+        local key = Keybind(b.id)
+        rows[#rows + 1] = { IconText(b.id) .. "|cffff9933Använd " .. b.name .. "|r" ..
+          (key and ("  |cff999999[" .. key .. "]|r") or ""), GameFontNormal }
+      end
+    end
+  end
+
+  local function Name(id) return (SpellLabel(id):gsub("^|T.-|t ", "")) end   -- ikonen läggs på separat
+  local NUM = { "1.", "2.", "3." }
+  local OK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14:14|t"
+  local NOT = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:14:14|t"
+
+  -- 2b) Räckvidd till din target (fiende: attacker, vän: heals/buffar) – prickar + vad som når
+  local rangeRow = FL.RangeRow and FL.RangeRow()
+  if rangeRow then rows[#rows + 1] = { rangeRow, GameFontHighlightSmall } end
+
+  -- 3) NÄSTA: de tre nästa knapptrycken var för sig (1, 2, 3) – även om det är
+  --    samma attack – och resten av kön sammanfattad på en rad ("sedan: Wrath ×4")
+  if #queue > 0 then
+    rows[#rows + 1] = { "|cffff8844NÄSTA|r", GameFontNormalSmall }
+    for i = 1, math.min(3, #queue) do
+      local q = queue[i]
+      local key = Keybind(q.id)
+      local keyText = key and ("  |cffbbbbbb[" .. key .. "]|r") or ""
+      local resWord = ({ [0] = "manan", [1] = "ragen", [3] = "energyn" })[UnitPowerType("player")] or "resursen"
+      local waitText = q.wait and ("  |cff888888(när " .. resWord .. " räcker)|r") or ""
+      if q.onBar == false then waitText = waitText .. "  |cffffaa55(spellbook – lägg den på en knapp)|r" end
+      if q.mode == "control" then
+        -- står mobben redan vid dig (första steget, live) måste du backa efter roten
+        local hint = (i == 1 and not q.far and UnitAffectingCombat("player"))
+          and "håll den borta – backa några steg efter" or "håll den på avstånd"
+        waitText = waitText .. "  |cffcc88ff(" .. hint .. ")|r"
+      end
+      if i == 1 then
+        rows[#rows + 1] = { NUM[1] .. " " .. IconText(q.id, 24) .. (MODE_COLOR[q.mode] or "") .. Name(q.id) .. "|r" ..
+          keyText .. waitText, GameFontNormalLarge }
+      else
+        rows[#rows + 1] = { "|cff888888" .. NUM[i] .. "|r " .. IconText(q.id) .. "|cffdddddd" .. Name(q.id) .. "|r" ..
+          keyText .. waitText, GameFontHighlight }
+      end
+    end
+    -- resten av kön, likadana i rad ihopslagna
+    if #queue > 3 then
+      local groups = {}
+      for i = 4, #queue do
+        local g = groups[#groups]
+        if g and g.id == queue[i].id then g.n = g.n + 1 else groups[#groups + 1] = { id = queue[i].id, n = 1 } end
+      end
+      local parts = {}
+      for _, g in ipairs(groups) do
+        parts[#parts + 1] = IconText(g.id, 14) .. Name(g.id) .. (g.n > 1 and (" ×" .. g.n) or "")
+      end
+      rows[#rows + 1] = { "|cff888888sedan:|r " .. table.concat(parts, "  "), GameFontHighlightSmall }
+    elseif #queue < 3 and UnitExists("target") then
+      rows[#rows + 1] = { "|cff888888(mobben bör vara död efter det)|r", GameFontHighlightSmall }
+    end
+  end
+
+  -- 4) GJORT: dina tre senaste attacker, med tid och ✓ om du följde rådet
+  local now, done = GetTime(), {}
+  if history[1] and now - history[1].t < HISTORY_SECONDS then
+    for i = 1, math.min(3, #history) do done[i] = history[i] end
+  end
+  if #done > 0 then
+    rows[#rows + 1] = { "|cff888888GJORT|r", GameFontNormalSmall }
+    for i, h in ipairs(done) do
+      local mark
+      if not h.advised then
+        mark = "|cff888888-|r"
+      elseif h.advised == h.id then
+        mark = OK
+      else
+        mark = NOT
+      end
+      local hint = (h.advised and h.advised ~= h.id) and ("  |cff777777(rådet var " .. Name(h.advised) .. ")|r") or ""
+      local ago = now - h.t
+      rows[#rows + 1] = { mark .. " " .. IconText(h.id, 16) .. "|cffcccccc" .. Name(h.id) .. "|r" ..
+        string.format("  |cff777777%s|r", ago < 1 and "nyss" or string.format("%.0f s sedan", ago)) .. hint,
+        GameFontHighlightSmall }
+    end
+  end
+  return rows
+end
+
+local function CreateQueueFrame()
+  local f = CreateFrame("Frame", "FightLogQueue", UIParent)
+  f:SetSize(320, 40)
+  f:SetFrameStrata("MEDIUM")
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:EnableMouse(false)   -- klick går igenom; /fl flytta låser upp
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local point, _, relPoint, x, y = self:GetPoint()
+    db.qPos = { point, relPoint, x, y }
+  end)
+  if db.qPos then
+    local p = db.qPos
+    f:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+  else
+    f:SetPoint("TOPLEFT", UIParent, "CENTER", 60, -40)   -- strax höger om och under karaktären
+  end
+  f.unlockBg = f:CreateTexture(nil, "BACKGROUND")
+  f.unlockBg:SetAllPoints()
+  f.unlockBg:SetColorTexture(1, 0.53, 0.27, 0.25)
+  f.unlockBg:Hide()
+  f.unlockText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.unlockText:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 2)
+  f.unlockText:SetText("Dra rutan dit du vill – skriv /fl flytta för att låsa")
+  f.unlockText:Hide()
+  f.lines = {}
+  return f
+end
+
+function FL.UpdateQueueFrame(queue)
+  if not db then return end
+  if not db.queue then
+    if QF then QF:Hide() end
+    return
+  end
+  QF = QF or CreateQueueFrame()
+  local rows = BuildRows(queue or {})
+  local y = 0
+  for i, r in ipairs(rows) do
+    local fs = QF.lines[i]
+    if not fs then
+      fs = QF:CreateFontString(nil, "OVERLAY")
+      fs:SetJustifyH("LEFT")
+      fs:SetShadowOffset(1, -1)
+      fs:SetShadowColor(0, 0, 0, 1)
+      QF.lines[i] = fs
+    end
+    fs:SetFontObject(r[2])
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", QF, "TOPLEFT", 0, -y)
+    fs:SetText(r[1])
+    fs:Show()
+    y = y + fs:GetStringHeight() + 4
+  end
+  for i = #rows + 1, #QF.lines do QF.lines[i]:Hide() end
+  QF:SetHeight(math.max(20, y))
+  QF:SetShown(#rows > 0 or QF.unlocked)
+end
+
+function FL.ResetQueuePos()
+  db.qPos = nil
+  if QF then
+    QF:ClearAllPoints()
+    QF:SetPoint("TOPLEFT", UIParent, "CENTER", 60, -40)
+  end
+end
+
+function FL.QueueUnlocked() return QF and QF.unlocked end
+
+function FL.ToggleQueueMove()
+  db.queue = true
+  QF = QF or CreateQueueFrame()
+  QF.unlocked = not QF.unlocked
+  QF:EnableMouse(QF.unlocked)
+  QF.unlockBg:SetShown(QF.unlocked)
+  QF.unlockText:SetShown(QF.unlocked)
+  FL.SetBarsUnlocked(QF.unlocked)            -- buff-barerna flyttas samtidigt
+  FL.UpdateQueueFrame(advice.queue or {})
+  return QF.unlocked
+end
+
+------------------------------------------------------------------------
+-- Räckviddsprickar i kö-rutan: 1 prick = nära/melee, 2 = mellan, 3 = max
+-- räckvidd. Grönt normalt, orange vid yttersta kanten (går fortfarande att
+-- attackera), rött utom räckvidd. Attackerna som når just nu lyser upp.
+------------------------------------------------------------------------
+local GROUND_TILE = 5
+
+-- Din längsta anfallande räckvidd på actionbars (t.ex. Wrath 30 yd) och spellen
+local function MainRangeSpell()
+  local best, bestId = 0, nil
+  for slot = 1, 120 do
+    if HasAction(slot) then
+      local kind, id = GetActionInfo(slot)
+      if kind == "spell" and id and IsHarmful(id) then
+        local maxR
+        if C_Spell and C_Spell.GetSpellInfo then
+          local info = C_Spell.GetSpellInfo(id)
+          maxR = info and info.maxRange
+        elseif GetSpellInfo then
+          maxR = select(6, GetSpellInfo(id))
+        end
+        maxR = Safe(maxR)
+        if maxR and maxR > best and maxR <= 45 then best, bestId = maxR, id end
+      end
+    end
+  end
+  return best > 0 and best or 30, bestId
+end
+
+-- Ungefär var står targeten? → min, max i yards (spelets egna avståndskoller)
+local function TargetBand(range, spellId)
+  local function check(n)
+    local ok, r = pcall(CheckInteractDistance, "target", n)
+    if ok then return r end
+  end
+  local inSpell
+  if spellId then
+    local r
+    if C_Spell and C_Spell.IsSpellInRange then r = C_Spell.IsSpellInRange(spellId, "target")
+    elseif IsSpellInRange then r = IsSpellInRange(SpellBaseName(spellId), "target") end
+    r = Safe(r)
+    if r == true or r == 1 then inSpell = true elseif r == false or r == 0 then inSpell = false end
+  end
+  if check(3) then return 0, 10 end                     -- inom ~10 yd
+  if inSpell == false then return range, range + GROUND_TILE * 2 end
+  if check(4) then return 10, 28 end                    -- inom ~28 yd
+  if inSpell then return 28, range end
+  return nil
+end
+
+-- Når spellen targeten just nu? true / false / nil (vet inte, t.ex. ingen räckvidd)
+local function InRange(id)
+  local r
+  if C_Spell and C_Spell.IsSpellInRange then
+    r = C_Spell.IsSpellInRange(id, "target")
+  elseif IsSpellInRange then
+    r = IsSpellInRange(SpellBaseName(id), "target")
+  end
+  r = Safe(r)
+  if r == true or r == 1 then return true elseif r == false or r == 0 then return false end
+end
+
+local function SpellMaxRange(id)
+  local maxR
+  if C_Spell and C_Spell.GetSpellInfo then
+    local info = C_Spell.GetSpellInfo(id)
+    maxR = info and info.maxRange
+  elseif GetSpellInfo then
+    maxR = select(6, GetSpellInfo(id))
+  end
+  return Safe(maxR) or 0
+end
+
+local DOT = {
+  green = "|TInterface\\COMMON\\Indicator-Green:12:12|t",
+  orange = "|TInterface\\COMMON\\Indicator-Yellow:12:12|t",
+  red = "|TInterface\\COMMON\\Indicator-Red:12:12|t",
+  gray = "|TInterface\\COMMON\\Indicator-Gray:12:12|t",
+}
+
+-- Hjälpande spells på dina actionbars (heals och buffar som kan läggas på andra)
+local function HelpfulBarSpells()
+  local out, seen = {}, {}
+  for slot = 1, 120 do
+    if HasAction(slot) then
+      local kind, id = GetActionInfo(slot)
+      if kind == "spell" and id and not IsHarmful(id) then
+        local name = SpellBaseName(id)
+        local mr = SpellMaxRange(id)
+        -- räckvidd > 0 = kan läggas på någon annan (inte bara dig själv)
+        if mr > 0 and mr <= 45 and not seen[name] then
+          seen[name] = true
+          out[#out + 1] = { id = id, maxR = mr }
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- Rad för kö-rutan: prickar + kort text + dina spells (de som når lyser).
+-- Fiende som target: dina attacker. Vän som target (party eller inte): heals/buffar.
+function FL.RangeRow()
+  if not db or db.rangeDots == false then return end
+  if not UnitExists("target") or UnitIsDead("target") or UnitIsUnit("target", "player") then return end
+  local hostile = UnitCanAttack("player", "target")
+  local friendly = not hostile and UnitIsFriend("player", "target")
+  if not hostile and not friendly then return end
+
+  local attacks, seen, meleeIn = {}, {}, nil
+  local range, spellId
+  if hostile then
+    range, spellId = MainRangeSpell()
+    -- dina attacker på actionbars: når de? (melee-attacker = räckvidd 5 yd eller mindre)
+    for _, s in ipairs(FL.BarSpells()) do
+      if s.onBar and not seen[s.name] then
+        seen[s.name] = true
+        local inR = InRange(s.id)
+        local mr = SpellMaxRange(s.id)
+        -- melee-attacker har räckvidd 0–5 yd (spelet anger ofta 0 för "Melee Range")
+        if mr <= 5 and inR ~= nil then meleeIn = meleeIn or inR end
+        attacks[#attacks + 1] = { id = s.id, inR = inR }
+      end
+    end
+  else
+    -- vän: dina heals och buffar
+    range = 0
+    for _, h in ipairs(HelpfulBarSpells()) do
+      attacks[#attacks + 1] = { id = h.id, inR = InRange(h.id) }
+      if h.maxR > range then range, spellId = h.maxR, h.id end
+    end
+    if #attacks == 0 then return end
+  end
+  local lo, hi = TargetBand(range, spellId)
+
+  local count, color, text
+  if meleeIn or lo == 0 then
+    count, color, text = 1, "green", meleeIn and "melee" or "nära"
+  elseif lo == 10 then
+    count, color, text = 2, "green", "mellan"
+  elseif lo == 28 then
+    -- max räckvidd; orange bara när det är yttersta kanten (räckvidden tar slut inom några yards)
+    count = 3
+    color = (range - 28 <= GROUND_TILE) and "orange" or "green"
+    text = color == "orange" and "max räckvidd – kanten" or "max räckvidd"
+  elseif lo and lo >= range then
+    count, color, text = 3, "red", "utom räckvidd – gå närmare"
+  else
+    return
+  end
+  local dots = {}
+  for i = 1, 3 do dots[i] = (i <= count) and DOT[color] or DOT.gray end
+
+  -- attackerna: når = full färg, når inte = grå
+  local icons = {}
+  for i = 1, math.min(7, #attacks) do
+    local a = attacks[i]
+    local tint = (a.inR == false) and ":90:90:90" or ""
+    icons[#icons + 1] = "|T" .. SpellIcon(a.id) .. ":16:16:0:0:64:64:5:59:5:59" .. tint .. "|t"
+  end
+  local colorCode = color == "red" and "|cffff5555" or color == "orange" and "|cffffaa33" or "|cff66ff77"
+  local who = friendly and ("|cff88ccff" .. (UnitName("target") or "") .. ":|r ") or ""
+  return who .. table.concat(dots, "") .. "  " .. colorCode .. text .. "|r   " .. table.concat(icons, " ")
+end
+
+
+------------------------------------------------------------------------
+-- Passiva förmågor och procs: vad triggar dem och hur kombinerar man dem?
+-- Läses från spellbooken (passiva) och talanger du har satt poäng i.
+------------------------------------------------------------------------
+FL.procs = {}                      -- [spellID] = true medan spelet visar en proc-glöd
+local passiveCache
+
+local passTip
+local function TalentText(tab, index)
+  passTip = passTip or CreateFrame("GameTooltip", "FightLogPassiveTip", nil, "GameTooltipTemplate")
+  passTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+  passTip:ClearLines()
+  if not pcall(passTip.SetTalent, passTip, tab, index) then return nil end
+  local parts = {}
+  for i = 2, passTip:NumLines() do
+    local fs = _G["FightLogPassiveTipTextLeft" .. i]
+    local t = fs and Safe(fs:GetText())
+    if type(t) == "string" and not t:find("^Rank") and not t:find("^Next rank") then parts[#parts + 1] = t end
+  end
+  return table.concat(parts, " ")
+end
+
+-- Tolka en beskrivning: vad triggar den, vad gör den, och ett tips
+local function ReadPassive(name, icon, text)
+  if not text or text == "" then return nil end
+  local d = text:lower()
+  local trig, eff
+  if d:find("critical") and (d:find("chance") or d:find("when") or d:find("after")) then trig = "crit"
+  elseif d:find("dodge") or d:find("parr") or d:find("block") or d:find("when struck") or d:find("when hit") then trig = "defense"
+  elseif d:find("melee") or d:find("auto attack") or d:find("weapon") then
+    if d:find("chance") or d:find("when") then trig = "melee" end
+  elseif (d:find("chance") or d:find("when") or d:find("after")) and (d:find("spell") or d:find("cast")) then trig = "spell"
+  end
+  if d:find("clearcasting") or d:find("no mana") or d:find("free") or d:find("cost of your next") or d:find("reduce the mana cost") then
+    eff = "free"
+  elseif d:find("cast time") or d:find("faster") then eff = "fast"
+  elseif d:find("your next") then eff = "next"
+  end
+  if not trig and not eff then return nil end   -- vanlig passiv bonus utan proc
+
+  local TRIG = {
+    crit = "Procar när du gör en kritisk träff.",
+    defense = "Procar när fiender slår på dig (dodge/parry/block).",
+    melee = "Procar på dina vapenslag (närstrid).",
+    spell = "Procar på dina spells.",
+  }
+  local EFF = {
+    free = "När den procar: använd din dyraste spell direkt – den blir billig eller gratis.",
+    fast = "När den procar: använd spellen med längst cast-tid – den går snabbare.",
+    next = "När den procar: din nästa attack/spell blir starkare – spara den bästa till då.",
+  }
+  local tips = {}
+  if trig then tips[#tips + 1] = TRIG[trig] end
+  if trig == "crit" then
+    tips[#tips + 1] = "Kombinera med det som ökar crit (t.ex. Elune's Light, Agility/Intellect) – fler crits ger fler procs."
+  elseif trig == "melee" then
+    tips[#tips + 1] = "Slå med vapnet (eller använd närstridsattacker) mellan dina casts för fler chanser."
+  elseif trig == "defense" then
+    tips[#tips + 1] = "Bäst när du tankar (t.ex. Bear Form) – låt mobben slå på dig."
+  elseif trig == "spell" then
+    tips[#tips + 1] = "Billiga, snabba spells ger flest chanser per minut."
+  end
+  if eff then tips[#tips + 1] = EFF[eff] end
+  return { name = name, icon = icon, text = text, trig = trig, eff = eff, tips = tips }
+end
+
+local function Passives()
+  if passiveCache then return passiveCache end
+  local out, seen = {}, {}
+  -- passiva i spellbooken (racials, klassförmågor)
+  local function addBook(id)
+    local name = SpellBaseName(id)
+    if seen[name] then return end
+    local p = ReadPassive(name, SpellIcon(id), SpellDesc(id))
+    if p then
+      seen[name] = true
+      out[#out + 1] = p
+    end
+  end
+  if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemInfo then
+    for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+      local info = C_SpellBook.GetSpellBookSkillLineInfo(line)
+      if info then
+        for i = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
+          local item = C_SpellBook.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
+          if item and item.isPassive and item.spellID then addBook(item.spellID) end
+        end
+      end
+    end
+  elseif GetNumSpellTabs and GetSpellBookItemInfo and IsPassiveSpell then
+    for tab = 1, GetNumSpellTabs() do
+      local _, _, offset, num = GetSpellTabInfo(tab)
+      for i = offset + 1, offset + num do
+        local kind, id = GetSpellBookItemInfo(i, BOOKTYPE_SPELL or "spell")
+        if kind == "SPELL" and IsPassiveSpell(i, BOOKTYPE_SPELL or "spell") then addBook(id) end
+      end
+    end
+  end
+  -- talanger med minst 1 poäng
+  if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+    for tab = 1, GetNumTalentTabs() do
+      for i = 1, GetNumTalents(tab) do
+        local name, icon, _, _, rank = GetTalentInfo(tab, i)
+        if name and type(rank) == "number" and rank > 0 and not seen[name] then
+          local p = ReadPassive(name, icon, TalentText(tab, i))
+          if p then
+            seen[name] = true
+            p.talent = true
+            out[#out + 1] = p
+          end
+        end
+      end
+    end
+  end
+  passiveCache = out
+  return out
+end
+FL.Passives = Passives
+
+-- Talanger som ändrar skada/crit för vissa spells, t.ex.
+-- "Increases the damage done by your Starfire, Moonfire and Wrath spells by 2%"
+-- "Increases the critical strike chance of your Moonfire spell by 10%"
+local talentMods
+local function SplitNames(s)
+  local out = {}
+  s = s:gsub("%s+spells?$", ""):gsub("%s+abilities$", ""):gsub("%s+attacks?$", "")
+  if s == "" or s:find("^all") or s == "spells" then out["*"] = true return out end
+  s = s:gsub(" and ", ", ")
+  for part in s:gmatch("[^,]+") do
+    part = strtrim(part)
+    if part ~= "" then out[part] = true end
+  end
+  return out
+end
+
+local function BuildTalentMods()
+  talentMods = { mult = {}, crit = {} }
+  if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return end
+  for tab = 1, GetNumTalentTabs() do
+    for i = 1, GetNumTalents(tab) do
+      local _, _, _, _, rank = GetTalentInfo(tab, i)
+      if type(rank) == "number" and rank > 0 then
+        local d = (TalentText(tab, i) or ""):lower()
+        for list, pct in d:gmatch("critical strike chance of your ([%a ,']+) by (%d+)%%") do
+          for n in pairs(SplitNames(list)) do talentMods.crit[n] = (talentMods.crit[n] or 0) + tonumber(pct) end
+        end
+        if not d:find("cost") and not d:find("cast time") then
+          for list, pct in d:gmatch("damage[%a ]- by your ([%a ,']+) by (%d+)%%") do
+            for n in pairs(SplitNames(list)) do talentMods.mult[n] = (talentMods.mult[n] or 0) + tonumber(pct) end
+          end
+          for list, pct in d:gmatch("damage of your ([%a ,']+) by (%d+)%%") do
+            for n in pairs(SplitNames(list)) do talentMods.mult[n] = (talentMods.mult[n] or 0) + tonumber(pct) end
+          end
+        end
+      end
+    end
+  end
+end
+
+function FL.TalentMod(name)
+  if not talentMods then BuildTalentMods() end
+  local n = (name or ""):lower()
+  local m = 1 + ((talentMods.mult[n] or 0) + (talentMods.mult["*"] or 0)) / 100
+  local c = (talentMods.crit[n] or 0) + (talentMods.crit["*"] or 0)
+  return m, c
+end
+
+function FL.ClearPassiveCache()
+  passiveCache = nil
+  talentMods = nil
+end
+
+------------------------------------------------------------------------
+-- Former: vilken form/spec dödar snabbast (med vila och springtid)
+------------------------------------------------------------------------
+local FORM_INFO = {
+  caster  = { name = "Caster",     icon = "Interface\\Icons\\Spell_Nature_StarFall",       color = { 0.55, 0.72, 1 } },
+  bear    = { name = "Bear",       icon = "Interface\\Icons\\Ability_Racial_BearForm",     color = { 0.85, 0.55, 0.3 } },
+  cat     = { name = "Cat",        icon = "Interface\\Icons\\Ability_Druid_CatForm",       color = { 1, 0.85, 0.3 } },
+  moonkin = { name = "Moonkin",    icon = "Interface\\Icons\\Spell_Nature_ForceOfNature",  color = { 0.72, 0.5, 1 } },
+  other   = { name = "Annan form", icon = "Interface\\Icons\\INV_Misc_QuestionMark",       color = { 0.6, 0.6, 0.6 } },
+}
+
+local function FormOf(f)
+  if f.form then return f.form end
+  if f.pwType == 1 then return "bear" elseif f.pwType == 3 then return "cat" end
+  return "caster"
+end
+
+local function FormKey(f)
+  local a = FormOf(f)
+  if f.formEnd and f.formEnd ~= a then return a .. ">" .. f.formEnd end
+  return a
+end
+
+local function FormLabel(key)
+  local function one(k)
+    local spellID = tonumber(k:match("^s(%d+)$"))
+    if spellID then return SpellLabel(spellID) end          -- stance/form med eget namn
+    if k == "caster" and select(2, UnitClass("player")) ~= "DRUID" then
+      return "|T" .. FORM_INFO.caster.icon .. ":16:16:0:0|t Normal"
+    end
+    local i = FORM_INFO[k] or FORM_INFO.other
+    return "|T" .. i.icon .. ":16:16:0:0|t " .. i.name
+  end
+  local a, b = key:match("^(%w+)>(%w+)$")
+  if a then return one(a) .. " » " .. one(b) end
+  return one(key)
+end
+
+local function FormColor(key)
+  local last = key:match(">(%w+)$") or key
+  return (FORM_INFO[last] or FORM_INFO.other).color
+end
+
+local function FormStats(list)
+  local groups = {}
+  for _, f in ipairs(list) do
+    local k = FormKey(f)
+    groups[k] = groups[k] or {}
+    table.insert(groups[k], f)
+  end
+  local out = {}
+  for k, g in pairs(groups) do
+    local s = GroupStats(g)
+    s.key = k
+    s.rest = Average(g, "restAfter")
+    s.gap = Average(g, "gapAfter")
+    s.kph = 3600 / ((s.ttk or 1) + (s.gap or 0))
+    out[#out + 1] = s
+  end
+  table.sort(out, function(a, b) return a.kph > b.kph end)
+  return out
+end
+
+------------------------------------------------------------------------
+-- Litet UI-bibliotek: rubriker, kort, rader och staplar
+------------------------------------------------------------------------
+local W = 660   -- innehållets bredd (fönstret är lite bredare) – rymmer alla flikar
+local ACCENT = { 1, 0.53, 0.27 }
+local GREEN = { 0.35, 0.85, 0.45 }
+local RED = { 0.95, 0.35, 0.35 }
+local BLUE = { 0.45, 0.65, 1 }
+
+local UI = { y = 0, fs = {}, tex = {}, nfs = 0, ntex = 0 }
+
+UI.widgets = {}   -- kryssrutor/knappar (skapas en gång, visas bara på sin flik)
+
+function UI.Begin(child)
+  UI.child, UI.y = child, 0
+  for i = 1, UI.nfs do UI.fs[i]:Hide() end
+  for i = 1, UI.ntex do UI.tex[i]:Hide() end
+  for _, w in pairs(UI.widgets) do w:Hide() end
+  UI.nfs, UI.ntex = 0, 0
+end
+
+local function FS(font)
+  UI.nfs = UI.nfs + 1
+  local fs = UI.fs[UI.nfs]
+  if not fs then
+    fs = UI.child:CreateFontString(nil, "OVERLAY")
+    UI.fs[UI.nfs] = fs
+  end
+  fs:SetFontObject(font or GameFontHighlightSmall)
+  fs:ClearAllPoints()
+  fs:SetWidth(0)
+  fs:SetJustifyH("LEFT")
+  fs:SetWordWrap(true)
+  fs:SetTextColor(1, 1, 1)
+  fs:Show()
+  return fs
+end
+
+local function TEX(layer)
+  UI.ntex = UI.ntex + 1
+  local t = UI.tex[UI.ntex]
+  if not t then
+    t = UI.child:CreateTexture(nil, "ARTWORK")
+    UI.tex[UI.ntex] = t
+  end
+  t:SetDrawLayer(layer or "ARTWORK")
+  t:ClearAllPoints()
+  t:Show()
+  return t
+end
+
+function UI.Heading(title, sub)
+  local fs = FS(GameFontNormalLarge)
+  fs:SetPoint("TOPLEFT", 2, -UI.y)
+  fs:SetText(title)
+  UI.y = UI.y + 24
+  if sub then
+    local s = FS(GameFontHighlightSmall)
+    s:SetPoint("TOPLEFT", 2, -UI.y)
+    s:SetWidth(W)
+    s:SetTextColor(0.62, 0.62, 0.68)
+    s:SetText(sub)
+    UI.y = UI.y + s:GetStringHeight() + 12
+  end
+end
+
+function UI.CardStart(title, accent)
+  UI.cardTop = UI.y
+  UI.cardAccent = accent or ACCENT
+  UI.y = UI.y + 10
+  if title then
+    local fs = FS(GameFontNormal)
+    fs:SetPoint("TOPLEFT", 14, -UI.y)
+    fs:SetText(title)
+    local a = UI.cardAccent
+    fs:SetTextColor(a[1], a[2], a[3])
+    UI.y = UI.y + 20
+  end
+end
+
+function UI.CardEnd()
+  UI.y = UI.y + 6
+  local h = UI.y - UI.cardTop
+  local bg = TEX("BACKGROUND")
+  bg:SetColorTexture(1, 1, 1, 0.045)
+  bg:SetPoint("TOPLEFT", 0, -UI.cardTop)
+  bg:SetSize(W, h)
+  local a = UI.cardAccent
+  local stripe = TEX("BORDER")
+  stripe:SetColorTexture(a[1], a[2], a[3], 0.9)
+  stripe:SetPoint("TOPLEFT", 0, -UI.cardTop)
+  stripe:SetSize(3, h)
+  UI.y = UI.y + 12
+end
+
+function UI.Line(text, color, font)
+  local fs = FS(font or GameFontHighlight)
+  fs:SetPoint("TOPLEFT", 14, -UI.y)
+  fs:SetWidth(W - 28)
+  if color then fs:SetTextColor(color[1], color[2], color[3]) end
+  fs:SetText(text)
+  UI.y = UI.y + fs:GetStringHeight() + 6
+end
+
+function UI.Small(text)
+  UI.Line(text, { 0.6, 0.6, 0.66 }, GameFontHighlightSmall)
+end
+
+-- Rad med etikett, stapel (0–1) och värde till höger
+function UI.Bar(label, frac, right, color, dim)
+  frac = math.max(0, math.min(1, frac or 0))
+  local c = color or ACCENT
+  local lf = FS(GameFontHighlight)
+  lf:SetPoint("TOPLEFT", 14, -UI.y)
+  lf:SetWidth(240)
+  lf:SetWordWrap(false)
+  lf:SetText(label)
+  local bx, bw = 262, 190
+  local bg = TEX("ARTWORK")
+  bg:SetColorTexture(1, 1, 1, 0.08)
+  bg:SetPoint("TOPLEFT", bx, -UI.y - 3)
+  bg:SetSize(bw, 10)
+  local fill = TEX("OVERLAY")
+  fill:SetColorTexture(c[1], c[2], c[3], dim and 0.35 or 0.9)
+  fill:SetPoint("TOPLEFT", bx, -UI.y - 3)
+  fill:SetSize(math.max(2, bw * frac), 10)
+  local rf = FS(GameFontHighlightSmall)
+  rf:SetPoint("TOPRIGHT", UI.child, "TOPLEFT", W - 12, -UI.y - 1)
+  rf:SetJustifyH("RIGHT")
+  rf:SetText(right or "")
+  if dim then
+    lf:SetTextColor(0.5, 0.5, 0.5)
+    rf:SetTextColor(0.5, 0.5, 0.5)
+  end
+  UI.y = UI.y + 18
+end
+
+function UI.Finish()
+  UI.child:SetHeight(UI.y + 10)
+end
+
+-- Kryssruta med rubrik och förklaring. get() ger nuvarande värde, set(v) sparar.
+function UI.Toggle(key, label, desc, get, set)
+  local cb = UI.widgets[key]
+  if not cb then
+    cb = CreateFrame("CheckButton", nil, UI.child, "UICheckButtonTemplate")
+    cb:SetSize(26, 26)
+    UI.widgets[key] = cb
+  end
+  cb:ClearAllPoints()
+  cb:SetPoint("TOPLEFT", 10, -UI.y + 4)
+  cb:SetChecked(get() and true or false)
+  cb:SetScript("OnClick", function(self)
+    set(self:GetChecked() and true or false)
+    FL.Refresh()
+  end)
+  cb:Show()
+  local fs = FS(GameFontHighlight)
+  fs:SetPoint("TOPLEFT", 42, -UI.y)
+  fs:SetText(label)
+  UI.y = UI.y + 18
+  if desc then
+    local d = FS(GameFontHighlightSmall)
+    d:SetPoint("TOPLEFT", 42, -UI.y)
+    d:SetWidth(W - 60)
+    d:SetTextColor(0.6, 0.6, 0.66)
+    d:SetText(desc)
+    UI.y = UI.y + d:GetStringHeight() + 4
+  end
+  UI.y = UI.y + 8
+end
+
+-- Knapp. Flera på samma rad: ange x och sameRow = true för knapparna efter den första.
+function UI.Button(key, label, onClick, width, x, sameRow)
+  local b = UI.widgets[key]
+  if not b then
+    b = CreateFrame("Button", nil, UI.child, "UIPanelButtonTemplate")
+    UI.widgets[key] = b
+  end
+  if sameRow then UI.y = UI.lastButtonY end
+  b:SetSize(width or 180, 24)
+  b:ClearAllPoints()
+  b:SetPoint("TOPLEFT", x or 14, -UI.y)
+  b:SetText(label)
+  b:SetScript("OnClick", onClick)
+  b:Show()
+  UI.lastButtonY = UI.y
+  UI.y = UI.y + 32
+end
+
+local function Empty(title, text)
+  UI.CardStart(title)
+  UI.Line(text, { 0.7, 0.7, 0.75 })
+  UI.CardEnd()
+end
+
+------------------------------------------------------------------------
+-- Flikarna
+------------------------------------------------------------------------
+local function LevelRange()
+  local lvl = UnitLevel("player")
+  return string.format("nivå %d–%d", lvl - 1, lvl + 1)
+end
+
+local function RenderTips(list)
+  UI.Heading("Tips", string.format("Från dina egna fights på %s · %d jämförbara fights", LevelRange(), #list))
+  UI.CardStart("Det här fungerar för dig")
+  local manaTip = ManaAdvice(ManaEconomy(list))
+  if manaTip then UI.Line("•  " .. manaTip) end
+  for _, t in ipairs(Tips(list)) do UI.Line("•  " .. t) end
+  UI.CardEnd()
+  local forms = FormStats(list)
+  if #forms >= 2 and forms[1].n >= MIN_GROUP and forms[2].n >= MIN_GROUP then
+    UI.CardStart("Snabbast just nu", GREEN)
+    UI.Line(string.format("%s ger |cffffffff%d%%|r fler kills per timme än %s.",
+      FormLabel(forms[1].key), (forms[1].kph / forms[2].kph - 1) * 100, FormLabel(forms[2].key)))
+    UI.CardEnd()
+  end
+  -- de passiva som procar, kort (allt finns i fliken Passiva)
+  local passives = FL.Passives()
+  if #passives > 0 then
+    UI.CardStart("Dina procs", { 1, 0.82, 0.2 })
+    for i, p in ipairs(passives) do
+      if i > 3 then
+        UI.Small(string.format("… +%d till i fliken Passiva", #passives - 3))
+        break
+      end
+      UI.Line("|T" .. (p.icon or "Interface\\Icons\\INV_Misc_QuestionMark") .. ":16:16:0:0:64:64:5:59:5:59|t |cffffffff" ..
+        p.name .. ":|r " .. table.concat(p.tips, " "))
+    end
+    UI.CardEnd()
+  end
+  UI.Small("Jämför bara fights mot en mob, där mobben dog och du överlevde.")
+end
+
+local function RenderForms(list)
+  UI.Heading("Former", "Vilken form eller stance dödar snabbast – räknat med vilan och springtiden mellan fights, inte bara själva fighten.")
+  local forms = FormStats(list)
+  if #forms == 0 then
+    Empty("Kills per timme", "Inga jämförbara fights än. Spela några fights i varje form.")
+    return
+  end
+  local maxKph = forms[1].kph
+  UI.CardStart("Kills per timme")
+  for _, g in ipairs(forms) do
+    UI.Bar(FormLabel(g.key), g.kph / maxKph, string.format("|cffffffff%d|r kills/h", g.kph),
+      FormColor(g.key), g.n < MIN_GROUP)
+    UI.Small(string.format("      %d fights · %s s per kill · vila %s s · springtid %s s · tappat liv %s · ~%s DPS",
+      g.n, Num(g.ttk), Num(g.rest, "%.0f"), Num(g.gap, "%.0f"), Pct(g.hpLost), Num(g.dps, "%d")))
+  end
+  UI.CardEnd()
+  if #forms >= 2 and forms[1].n >= MIN_GROUP and forms[2].n >= MIN_GROUP then
+    UI.CardStart("Slutsats", GREEN)
+    UI.Line(string.format("%s ger |cffffffff%d%%|r fler kills per timme än %s på din nivå.",
+      FormLabel(forms[1].key), (forms[1].kph / forms[2].kph - 1) * 100, FormLabel(forms[2].key)))
+    UI.CardEnd()
+  else
+    UI.Small(string.format("Spela minst %d fights i varje form för en säker jämförelse (gråa rader har för få).", MIN_GROUP))
+  end
+  UI.Small("Pil (Caster » Bear) = du började i en form och bytte under fighten. Vila = du stod still och fick tillbaka mana/liv.")
+end
+
+local function RenderOpeners(list)
+  UI.Heading("Öppningar", "Dina två första abilities i varje fight. Längst stapel = snabbast kills.")
+  local ops = Openers(list)
+  if #ops == 0 or ops[1].score <= 0 then
+    Empty("Öppning", "Inga jämförbara fights än.")
+    return
+  end
+  UI.CardStart("Öppning")
+  for _, o in ipairs(ops) do
+    UI.Bar(o.key, o.score / ops[1].score, string.format("|cffffffff%s s|r · %d fights", Num(o.ttk), o.n),
+      ACCENT, o.n < MIN_GROUP)
+    UI.Small(string.format("      DPS ~%s · mana slut %s · tappat liv %s", Num(o.dps, "%d"), Pct(o.oom), Pct(o.hpLost)))
+  end
+  UI.CardEnd()
+end
+
+local function RenderAbilities(list)
+  UI.Heading("Abilities", "Per rank. Grönt = fights med abilityn går snabbare än utan, rött = långsammare.")
+  local abil = Abilities(list)
+  if #abil == 0 then
+    Empty("Abilities", "Inga casts loggade än.")
+    return
+  end
+  local maxCasts = abil[1].casts
+  UI.CardStart("Ability (rank)")
+  for _, u in ipairs(abil) do
+    local color = ACCENT
+    if u.diff and u.nWith >= MIN_TIP and u.nWithout >= MIN_TIP then
+      if u.diff >= 10 then color = GREEN elseif u.diff <= -10 then color = RED end
+    end
+    UI.Bar(u.label, u.casts / maxCasts, string.format("|cffffffff%d|r casts", u.casts), color)
+    local diff = u.diff and string.format("%s%s|r", u.diff >= 0 and "|cff55ff55" or "|cffff5555", Signed(u.diff)) or "-"
+    UI.Small(string.format("      %.1f per fight · %s mana/cast · med/utan: %s (%d/%d fights)",
+      u.perFight, u.cost > 0 and u.cost or "-", diff, u.nWith, u.nWithout))
+  end
+  UI.CardEnd()
+end
+
+local RES_NAME = { [0] = "mana", [1] = "rage", [2] = "focus", [3] = "energy" }
+local function ResName(ptype) return RES_NAME[ptype or 0] or "resurs" end
+
+local MODE_TEXT = {
+  fast = "|cff4dff66grönt|r – resursen räcker: döda så snabbt som möjligt",
+  mana = "|cff66b3ffblått|r – mana/rage/energy är flaskhalsen: mest skada per poäng",
+  finish = "|cffffd133guld|r – en instant attack dödar mobben direkt",
+}
+
+local function SpellDetail(s)
+  local parts = {}
+  if s.finisher then
+    local cp = {}
+    for p = 1, 5 do if s.finisher[p] then cp[#cp + 1] = string.format("%d:%.0f", p, s.finisher[p]) end end
+    parts[#parts + 1] = "finisher (combo points " .. table.concat(cp, " ") .. ")"
+  elseif s.physical then
+    if s.nextSwing then
+      parts[#parts + 1] = string.format("nästa slag +%.0f", s.direct)
+    else
+      parts[#parts + 1] = string.format("vapen%s + %.0f ≈ %.0f",
+        s.weaponPct ~= 1 and string.format(" ×%d%%", s.weaponPct * 100) or "", s.direct, s.total)
+    end
+  else
+    parts[#parts + 1] = string.format("skada %.0f", s.direct)
+    if s.dot then parts[#parts + 1] = string.format("+ %d över %d s", s.dot, s.dur or 0) end
+  end
+  parts[#parts + 1] = s.cost > 0 and string.format("%d %s", s.cost, ResName(s.ptype)) or "gratis"
+  -- tre sorter: instant / cast-tid som träffar direkt efter casten / cast-tid + restid
+  if s.cast <= 0 then
+    parts[#parts + 1] = "instant (träffar direkt)"
+  elseif TRAVEL[s.name] then
+    parts[#parts + 1] = string.format("cast %.1f s + restid", s.cast)
+  else
+    parts[#parts + 1] = string.format("cast %.1f s, träffar när casten är klar", s.cast)
+  end
+  return "      " .. table.concat(parts, " · ")
+end
+
+local function RenderSpells()
+  UI.Heading("Spells", "Räknat i förväg från dina actionbars och spellbook – med spell damage från gear, crit och talanger. Du behöver inte slåss först; dina fights justerar sedan rådet.")
+  local all = FL.BarSpells()
+  if #all == 0 then
+    Empty("Dina attacker", "Hittade inga attacker med skada (eller så har spelet inte laddat tooltiparna än – öppna fliken igen om en stund).")
+    return
+  end
+  -- Visa allt på dina bars, plus högsta ranken av det som bara finns i spellbooken
+  local spells, bestRank = {}, {}
+  local function rankOf(s) return tonumber(SpellLabel(s.id):match("%(R(%d+)%)$")) or 0 end
+  for _, s in ipairs(all) do
+    if s.onBar then
+      spells[#spells + 1] = s
+    else
+      local b = bestRank[s.name]
+      if not b or rankOf(s) > rankOf(b) then bestRank[s.name] = s end
+    end
+  end
+  local barNames = {}
+  for _, s in ipairs(spells) do barNames[s.name] = true end
+  for name, s in pairs(bestRank) do
+    if not barNames[name] then spells[#spells + 1] = s end
+  end
+
+  -- Rekommenderad ordning, uträknad utan att du behöver slåss
+  local q = FL.RecommendQueue(8, true)
+  if #q > 0 then
+    UI.CardStart("Rekommenderad ordning (full mana, mobben börjar långt bort)", GREEN)
+    local function phaseText(far)
+      local groups = {}
+      for _, e in ipairs(q) do
+        if e.far == far then
+          local g = groups[#groups]
+          if g and g.id == e.id then g.n = g.n + 1 else groups[#groups + 1] = { id = e.id, n = 1, onBar = e.onBar } end
+        end
+      end
+      local parts = {}
+      for _, g in ipairs(groups) do
+        parts[#parts + 1] = SpellLabel(g.id) .. (g.n > 1 and (" ×" .. g.n) or "") ..
+          (g.onBar == false and " |cffffaa55(spellbook)|r" or "")
+      end
+      return table.concat(parts, "  »  ")
+    end
+    local pull, near = phaseText(true), phaseText(false)
+    if pull ~= "" then UI.Line("|cff88ccffMedan mobben springer mot dig:|r  " .. pull) end
+    if near ~= "" then UI.Line("|cffffcc66När den är framme:|r  " .. near) end
+    -- Justering från dina fights: snabbaste öppningen enligt data
+    local ops = Openers(ComparableFights())
+    if ops[1] and ops[1].n >= MIN_TIP then
+      UI.Line(string.format("|cff55ff55Dina fights:|r snabbaste öppningen hittills är |cffffffff%s|r (%d fights, %s s per kill).",
+        ops[1].key, ops[1].n, Num(ops[1].ttk)))
+    else
+      UI.Small("Ordningen justeras efter hand: när du har minst " .. MIN_TIP .. " fights per öppning visar FightLog vad som faktiskt dödar snabbast för dig.")
+    end
+    UI.CardEnd()
+  end
+
+  -- Skada per resurspoäng, en stapel-grupp per resurs (mana, rage, energy)
+  local byRes = {}
+  for _, s in ipairs(spells) do
+    if s.dpr then
+      local k = ResName(s.ptype)
+      byRes[k] = byRes[k] or {}
+      table.insert(byRes[k], s)
+    end
+  end
+  for res, list in pairs(byRes) do
+    table.sort(list, function(a, b) return a.dpr > b.dpr end)
+    UI.CardStart("Skada per " .. res .. " – mest för pengarna", BLUE)
+    for _, s in ipairs(list) do
+      UI.Bar(SpellLabel(s.id), s.dpr / list[1].dpr, string.format("|cffffffff%.2f|r skada/%s", s.dpr, res), BLUE)
+    end
+    UI.CardEnd()
+  end
+
+  local maxDps = 0
+  for _, s in ipairs(spells) do if s.dps > maxDps then maxDps = s.dps end end
+  table.sort(spells, function(a, b) return a.dps > b.dps end)
+  UI.CardStart("Skada per sekund – dödar snabbast", GREEN)
+  for _, s in ipairs(spells) do
+    UI.Bar(SpellLabel(s.id), maxDps > 0 and s.dps / maxDps or 0, string.format("|cffffffff%.1f|r skada/s", s.dps), GREEN)
+    UI.Small(SpellDetail(s))
+  end
+  UI.CardEnd()
+
+  UI.CardStart("Så tänds knapparna", ACCENT)
+  UI.Line(string.format("Rådgivaren är %s. Den lyser:", db.advisor and "|cff55ff55på|r" or "|cffff5555av|r (/fl rad)"))
+  for _, k in ipairs({ "fast", "mana", "finish" }) do UI.Line("•  " .. MODE_TEXT[k]) end
+  UI.Small("Avstånd: är mobben långt bort föreslås spells med cast-tid först (helst de med restid), så hinner du casta medan den springer – DoT och instants sparas tills den är nära. När den står vid dig föreslås instants, eftersom casts med cast-tid fördröjs när du blir slagen.")
+  UI.Small("Bara det som går att använda just nu föreslås (form, stance, cooldown, resurs). En DoT som redan sitter räknas bara med sin direkta skada. Finishers föreslås från 4 combo points. \"Nästa slag\"-attacker (Heroic Strike, Maul) räknas bara med bonusen.")
+  UI.CardEnd()
+  UI.Small("Siffrorna är tooltipens värden. Crit, resist, rustning och missar kan ändra den verkliga skadan – FightLogs andra flikar mäter vad som faktiskt fungerar.")
+end
+
+local function RenderMana(list)
+  local m = ManaEconomy(list)
+  UI.Heading("Mana", "Intellect eller Spirit? Räknat på hur du faktiskt spelar.")
+  if not m then
+    Empty("Mana", "Din karaktär använder inte mana.")
+    return
+  end
+  UI.CardStart("Din mana", BLUE)
+  UI.Line(string.format("Max mana |cffffffff%d|r  ·  Intellect |cffffffff%s|r  ·  Spirit |cffffffff%s|r  ·  regen |cffffffff%s|r mana/5 s",
+    m.max, m.int or "-", m.spi or "-", m.regen and string.format("%.0f", m.regen * 5) or "?"))
+  if m.n > 0 then
+    UI.Line(string.format("Mana per kill |cffffffff%s|r (%s av max)  ·  ~|cffffffff%s|r kills per full mana",
+      Num(m.cost, "%d"), m.cost and Pct(m.cost / m.max) or "-", Num(m.killsPerBar)))
+    UI.Line(string.format("Slut på mana mitt i fight |cffffffff%s|r  ·  vila mellan fights |cffffffff%s|r av tiden (%s s per kill)",
+      Pct(m.oom), Pct(m.restShare), Num(m.restPerKill, "%.0f")))
+  else
+    UI.Line("Inga jämförbara fights än.", { 0.7, 0.7, 0.75 })
+  end
+  UI.CardEnd()
+
+  if m.killsPerBar and m.killsPerBarInt then
+    local intGain = m.killsPerBarInt / m.killsPerBar - 1
+    local spiGain = (m.refillNow and m.refillSpi and m.refillSpi > 0) and (m.refillNow / m.refillSpi - 1) or nil
+    local top = math.max(intGain, spiGain or 0, 0.01)
+    UI.CardStart("+10 Intellect mot +10 Spirit")
+    UI.Bar("|TInterface\\Icons\\Spell_Holy_MagicalSentry:16:16:0:0|t +10 Intellect", intGain / top,
+      string.format("%s » |cffffffff%s|r kills/full mana", Num(m.killsPerBar), Num(m.killsPerBarInt)), BLUE)
+    if spiGain then
+      UI.Bar("|TInterface\\Icons\\Spell_Holy_DivineSpirit:16:16:0:0|t +10 Spirit", spiGain / top,
+        string.format("vila %.0f » |cffffffff%.0f|r s/kill", m.refillNow, m.refillSpi), GREEN)
+    else
+      UI.Small("      +10 Spirit: spelet ger ingen regen-siffra, kan inte räknas ut.")
+    end
+    UI.CardEnd()
+  end
+
+  local advice = ManaAdvice(m)
+  UI.CardStart("Rekommendation", GREEN)
+  UI.Line(advice or string.format("Behöver minst %d fights (har %d).", MIN_TIP, m.n))
+  UI.CardEnd()
+  UI.Small("Intellect ger 15 mana per poäng (och spell crit). Spirit-regen gäller först 5 s efter att du senast använt mana. +10-siffrorna är uppskattningar.")
+end
+
+local function RenderBuilds()
+  local lvl = UnitLevel("player")
+  UI.Heading("Byggen", "Utrustning och talanger, nyast först. Jämförs bara på samma nivå.")
+  local builds = {}
+  for hash, b in pairs(db.builds) do builds[#builds + 1] = { hash = hash, b = b } end
+  table.sort(builds, function(a, c) return a.b.n > c.b.n end)
+  if #builds == 0 then
+    Empty("Byggen", "Inga fights loggade än.")
+    return
+  end
+  for i, e in ipairs(builds) do
+    local fights = {}
+    for _, f in ipairs(db.fights) do
+      if f.build == e.hash and Comparable(f, lvl) then fights[#fights + 1] = f end
+    end
+    local s = GroupStats(fights)
+    UI.CardStart(string.format("Build #%d", e.b.n), i == 1 and GREEN or ACCENT)
+    UI.Line(string.format("Talanger |cffffffff%s|r  ·  från nivå %d  ·  %d fights på din nivå  ·  %s s per kill  ·  ~%s DPS",
+      e.b.talents ~= "" and e.b.talents or "-", e.b.lvl or 0, s.n, Num(s.ttk), Num(s.dps, "%d")))
+    local older = builds[i + 1]
+    if older then
+      local changed = {}
+      for slot = 1, 18 do
+        local a, b = e.b.items[slot], older.b.items[slot]
+        if a ~= b and a then changed[#changed + 1] = a end
+      end
+      if #changed > 0 then UI.Line("Nytt: " .. table.concat(changed, "  ")) end
+      if e.b.talents ~= older.b.talents then
+        UI.Line(string.format("Talanger %s » %s", older.b.talents, e.b.talents))
+      end
+      local olderFights = {}
+      for _, f in ipairs(db.fights) do
+        if f.build == older.hash and Comparable(f, lvl) then olderFights[#olderFights + 1] = f end
+      end
+      if s.n >= MIN_GROUP and #olderFights >= MIN_GROUP then
+        local d = (s.score / Score(olderFights) - 1) * 100
+        UI.Line(string.format("%s%s|r fart mot build #%d", d >= 0 and "|cff55ff55" or "|cffff5555", Signed(d), older.b.n))
+      end
+    end
+    UI.CardEnd()
+    if i >= 8 then break end
+  end
+end
+
+------------------------------------------------------------------------
+-- Rotations-macro: en knapp, du trycker – nästa spell i turordningen castas
+-- (/castsequence är Blizzards egen funktion; addonet castar aldrig något själv)
+------------------------------------------------------------------------
+local MACRO_NAME = "FightLog"
+
+-- Bygg turordningen: din snabbaste öppning (om det finns data) + bästa fyllnadsspell
+local function BuildRotation()
+  local usable = {}
+  for _, s in ipairs(FL.BarSpells()) do
+    local ok = (C_Spell and C_Spell.IsSpellUsable and C_Spell.IsSpellUsable(s.id))
+      or (IsUsableSpell and IsUsableSpell(s.id))
+    -- spells med cooldown eller combo points skulle få sekvensen att fastna
+    if ok and not s.finisher and not s.nextSwing and BaseCooldown(s.id) <= GCD then
+      usable[#usable + 1] = s
+    end
+  end
+  if #usable == 0 then return nil, "Hittade inga lämpliga attacker på dina actionbars för formen du är i nu." end
+
+  -- Fyllnad: snabbast, eller mest skada per mana om manan brukar ta slut
+  local m = ManaEconomy(ComparableFights())
+  local saveMana = m and m.n >= MIN_TIP and ((m.oom and m.oom >= 0.2) or (m.restShare and m.restShare >= 0.25))
+  local filler, dot
+  for _, s in ipairs(usable) do
+    if s.dot then
+      if not dot or s.dot > dot.dot then dot = s end
+    end
+    if s.direct > 0 or s.physical then
+      local better
+      if saveMana then better = not filler or (s.dpr or 0) > (filler.dpr or 0)
+      else better = not filler or s.dps > filler.dps end
+      if better then filler = s end
+    end
+  end
+  filler = filler or dot
+
+  -- Öppning: den snabbaste från dina egna fights (minst MIN_GROUP st)
+  local open, source = {}, "standard"
+  local list = ComparableFights()
+  local ops = Openers(list)
+  if ops[1] and ops[1].n >= MIN_GROUP then
+    for _, f in ipairs(list) do
+      if OpenerKey(f) == ops[1].key then
+        for i = 1, math.min(2, #f.open) do open[#open + 1] = SpellBaseName(f.open[i]) end
+        source = string.format("din snabbaste öppning (%d fights)", ops[1].n)
+        break
+      end
+    end
+  end
+  if #open == 0 then
+    open[1] = SpellBaseName(filler.id)
+    if dot and dot ~= filler then open[2] = SpellBaseName(dot.id) end
+  end
+
+  local seq = {}
+  for _, n in ipairs(open) do seq[#seq + 1] = n end
+  local fillName = SpellBaseName(filler.id)
+  for _ = 1, 3 do seq[#seq + 1] = fillName end
+  local body = "#showtooltip\n/castsequence reset=target/combat " .. table.concat(seq, ", ")
+  local why = string.format("Öppning: %s. Fyllnad: %s (%s).", source, fillName,
+    saveMana and "mest skada per mana – din mana brukar ta slut" or "snabbast")
+  return body, why
+end
+FL.BuildRotation = BuildRotation
+
+-- Skapa eller uppdatera macron (bara utanför strid). silent = ingen chattrad om inget ändrats.
+function FL.UpdateMacro(silent, pickup)
+  if InCombatLockdown() then
+    if not silent then Print("Macron kan inte ändras i strid – försök igen efteråt.") end
+    return
+  end
+  local body, why = BuildRotation()
+  if not body then
+    if not silent then Print(why) end
+    return
+  end
+  local index = GetMacroIndexByName(MACRO_NAME)
+  if index and index > 0 then
+    local _, _, oldBody = GetMacroInfo(index)
+    if oldBody ~= body then
+      EditMacro(index, MACRO_NAME, nil, body)
+      Print("Rotations-macron uppdaterad: " .. body:gsub("#showtooltip\n", ""))
+    elseif not silent then
+      Print("Rotations-macron är redan uppdaterad.")
+    end
+  else
+    local _, perChar = GetNumMacros()
+    if perChar >= (MAX_CHARACTER_MACROS or 18) then
+      Print("Du har inga lediga karaktärs-macron kvar. Ta bort en i /macro och försök igen.")
+      return
+    end
+    index = CreateMacro(MACRO_NAME, "INV_MISC_QUESTIONMARK", body, true)
+    Print("Rotations-macron skapad: " .. body:gsub("#showtooltip\n", ""))
+  end
+  if pickup and index and index > 0 then
+    PickupMacro(index)
+    Print("Macron sitter på muspekaren – släpp den på en knapp på din actionbar.")
+  end
+  if FL.frame and FL.frame:IsShown() then FL.Refresh() end
+end
+
+------------------------------------------------------------------------
+-- Fönster /fl
+------------------------------------------------------------------------
+StaticPopupDialogs["FIGHTLOG_RESET"] = {
+  text = "Radera ALLA sparade fights i FightLog? Det går inte att ångra.",
+  button1 = YES, button2 = NO,
+  OnAccept = function() FightLogDB = nil ReloadUI() end,
+  timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
+
+local BUFF_WARN_CHOICES = { 60, 120, 300, 600 }
+
+local function RenderPassives()
+  UI.Heading("Passiva & procs", "Dina passiva förmågor (spellbook och talanger) som procar – vad triggar dem och hur du kombinerar dem med dina attacker.")
+  local list = FL.Passives()
+  if #list == 0 then
+    Empty("Passiva", "Hittade inga passiva förmågor som procar. Fler dyker upp när du lär dig talanger (från nivå 10).")
+    return
+  end
+  for _, p in ipairs(list) do
+    local color = p.trig == "crit" and { 1, 0.82, 0.2 } or p.trig == "melee" and { 0.85, 0.55, 0.3 }
+      or p.trig == "defense" and BLUE or GREEN
+    UI.CardStart(nil, color)
+    UI.Line("|T" .. (p.icon or "Interface\\Icons\\INV_Misc_QuestionMark") .. ":20:20:0:0:64:64:5:59:5:59|t  |cffffffff" ..
+      p.name .. "|r" .. (p.talent and "  |cff888888(talang)|r" or ""), nil, GameFontNormal)
+    for _, t in ipairs(p.tips) do UI.Line("•  " .. t) end
+    UI.Small(p.text)
+    UI.CardEnd()
+  end
+  UI.Small("När en proc händer i strid och spelet visar det, står det \"PROC!\" överst i kö-rutan. Tolkningen bygger på tooltip-texten och kan missa specialfall.")
+end
+
+local function RenderEnemies()
+  UI.Heading("Fiender", "Alla mobs du har sett (target, nameplates, musen) och vad de gör. Casters och helare först – döda dem först när du slåss mot flera.")
+  local list = {}
+  for npc, m in pairs(db.mobSpells or {}) do
+    local score = EnemyPriority(npc)
+    list[#list + 1] = { npc = npc, m = m, score = score }
+  end
+  if #list == 0 then
+    Empty("Fiender", "Inga fiender loggade än. Targeta eller håll musen över mobs, eller slå på fiendernas nameplates.")
+    return
+  end
+  table.sort(list, function(a, b)
+    if a.score ~= b.score then return a.score > b.score end
+    return (a.m.seen or 0) > (b.m.seen or 0)
+  end)
+  local casters, others = 0, 0
+  for _, e in ipairs(list) do if e.score > 0 then casters = casters + 1 else others = others + 1 end end
+  UI.Small(string.format("%d fiender loggade · %d casters/helare · %d övriga", #list, casters, others))
+  local shown = 0
+  for _, e in ipairs(list) do
+    shown = shown + 1
+    if shown > 60 then
+      UI.Small(string.format("… och %d till", #list - 60))
+      break
+    end
+    local m = e.m
+    local color = e.score >= 3 and RED or e.score >= 2 and BLUE or { 0.5, 0.5, 0.55 }
+    UI.CardStart(nil, color)
+    local lvl = m.lvlMin and (m.lvlMin == m.lvlMax and tostring(m.lvlMin) or (m.lvlMin .. "–" .. m.lvlMax)) or "?"
+    local tags = {}
+    if e.score >= 3 then tags[#tags + 1] = "|cffff6666HELAR SIG|r" end
+    if m.mana then tags[#tags + 1] = "|cff66b3ffcaster (mana)|r" end
+    if m.elite then tags[#tags + 1] = "|cffffd133elite|r" end
+    if m.rare then tags[#tags + 1] = "|cffccccccrare|r" end
+    if m.creature then tags[#tags + 1] = "|cff999999" .. m.creature .. "|r" end
+    UI.Line(string.format("|cffffffff%s|r  |cff999999nivå %s · sedd %d gånger|r  %s",
+      m.name or ("NPC " .. e.npc), lvl, m.seen or 0, table.concat(tags, "  ")), nil, GameFontNormal)
+    local sp = {}
+    for name, s in pairs(m.spells or {}) do sp[#sp + 1] = { name = name, s = s } end
+    table.sort(sp, function(a, b)
+      if (a.s.heal and true or false) ~= (b.s.heal and true or false) then return a.s.heal and true or false end
+      return a.s.n > b.s.n
+    end)
+    if #sp > 0 then
+      local parts = {}
+      for i = 1, math.min(6, #sp) do
+        local x = sp[i]
+        parts[i] = (x.s.id and IconText(x.s.id, 14) or "") ..
+          (x.s.heal and ("|cffff6666" .. x.name .. "|r") or x.name) .. string.format(" |cff777777×%d|r", x.s.n)
+      end
+      UI.Line("Castar: " .. table.concat(parts, "   "))
+    elseif m.mana then
+      UI.Small("Har mana men har inte setts casta än.")
+    end
+    UI.CardEnd()
+  end
+end
+
+local function RenderSettings()
+  UI.Heading("Inställningar", "Slå av och på funktioner här i stället för att skriva kommandon. Allt sparas direkt.")
+
+  UI.CardStart("Under striden", GREEN)
+  UI.Toggle("advisor", "Spellrådgivare",
+    "Bästa knappen lyser på dina actionbars (grön = snabbast, blå = spara resurs, guld = avsluta).",
+    function() return db.advisor end,
+    function(v) db.advisor = v UpdateAdvisor() end)
+  UI.Toggle("queue", "Kö-ruta nära karaktären",
+    "Visar NÄSTA (tre kommande attacker), GJORT (dina senaste), buffar att fixa och cooldowns att använda.",
+    function() return db.queue end,
+    function(v) db.queue = v FL.UpdateQueueFrame(advice.queue or {}) end)
+  UI.Toggle("chat", "Rad i chatten efter varje fight",
+    "T.ex. \"Timberling 8.2 s · ~41 DPS · +5% mot ditt snitt\".",
+    function() return db.chat end,
+    function(v) db.chat = v end)
+  UI.Toggle("interrupt", "Föreslå avbrott när mobben castar",
+    "AVBRYT! visas överst i kö-rutan och knappen lyser rött när din target castar – helningar är viktigast. FightLog lär sig också vad varje sorts mob castar och visar det innan du drar den.",
+    function() return db.useInterrupt ~= false end,
+    function(v) db.useInterrupt = v end)
+  UI.Toggle("priority", "Prioritera casters och helare",
+    "Slåss du mot flera samtidigt och en av dem har mana eller helar sig, står det \"Prioritera: …\" i kö-rutan – byt target till den.",
+    function() return db.usePriority ~= false end,
+    function(v) db.usePriority = v end)
+  UI.Toggle("control", "Föreslå rot (Entangling Roots, Frost Nova …)",
+    "Rotar mobben precis innan den når dig, så står den kvar på avstånd medan du castar (lila i kö-rutan). Står den redan vid dig: rota och backa några steg.",
+    function() return db.useControl ~= false end,
+    function(v) db.useControl = v end)
+  UI.Toggle("rangeDots", "Räckviddsprickar i kö-rutan",
+    "1 prick = nära/melee, 2 = mellan, 3 = max räckvidd. Grönt normalt, orange vid yttersta kanten (når fortfarande), rött utom räckvidd. Bredvid: dina spells – de som når just nu lyser, resten är gråa. Fiende som target: attacker. Vän som target (party eller inte): heals och buffar.",
+    function() return db.rangeDots ~= false end,
+    function(v) db.rangeDots = v end)
+  UI.Toggle("buffBars", "Buff-timrar som barer",
+    "En bar per buff du själv kan sätta (Seal, Blessing, Mark of the Wild …). Alla barer är lika långa och fylls från vänster till höger medan tiden går – en 1-timmes buff fylls bara långsammare än en på 30 s. Orange när det är lite kvar. Full röd blinkande bar = slut, sätt den igen. Kortast tid längst ner, längre buffar ovanför. Flytta: håll Shift och dra med vänster musknapp.",
+    function() return db.buffBars ~= false end,
+    function(v) db.buffBars = v end)
+  UI.CardEnd()
+
+  UI.CardStart("Kö-rutan", BLUE)
+  UI.Button("move", FL.QueueUnlocked() and "Lås kö-rutan" or "Flytta kö-rutan", function()
+    FL.ToggleQueueMove()
+    FL.Refresh()
+  end, 160)
+  UI.Button("resetpos", "Återställ plats", function()
+    FL.ResetQueuePos()
+    FL.ResetBarPos()
+    Print("Kö-rutan är tillbaka på sin vanliga plats.")
+  end, 140, 186, true)
+  local warn = db.buffWarn or BUFF_WARN
+  UI.Button("buffwarn", string.format("Buff-påminnelse: %d min kvar", warn / 60), function()
+    local nextV = BUFF_WARN_CHOICES[1]
+    for i, v in ipairs(BUFF_WARN_CHOICES) do
+      if v == warn then nextV = BUFF_WARN_CHOICES[i % #BUFF_WARN_CHOICES + 1] end
+    end
+    db.buffWarn = nextV
+    FL.Refresh()
+  end, 230)
+  UI.Small("Flytta: rutan blir orange – dra den dit du vill och tryck Lås. Buff-påminnelsen visas före fight när en buff (t.ex. Mark of the Wild) har mindre tid kvar än så här. Klicka för att byta (1, 2, 5 eller 10 min).")
+  UI.CardEnd()
+
+  UI.CardStart("Spell-kö (tryck nästa spell i förväg)", GREEN)
+  local getCVar = (C_CVar and C_CVar.GetCVar) or GetCVar
+  local setCVar = (C_CVar and C_CVar.SetCVar) or SetCVar
+  local sqw = tonumber(getCVar and getCVar("SpellQueueWindow") or nil)
+  if sqw then
+    UI.Button("sqw", string.format("Spell-kö: %d ms", sqw), function()
+      local choices = { 100, 200, 300, 400 }
+      local nextV = choices[1]
+      for i, v in ipairs(choices) do
+        if sqw >= v then nextV = choices[i % #choices + 1] end
+      end
+      setCVar("SpellQueueWindow", tostring(nextV))
+      Print(string.format("Spell-kö: %d ms. Du kan trycka nästa spell så här länge innan den förra är klar.", nextV))
+      FL.Refresh()
+    end, 180)
+    UI.Small("Spelets egen funktion: tryck nästa spell strax innan den du castar är klar, så startar den direkt efteråt utan glapp. Gäller en spell framåt. Högre = mer tid att trycka i förväg (max 400 ms). Klicka för att byta 100 / 200 / 300 / 400 ms.")
+  else
+    UI.Small("Din klient har ingen inställning för spell-kö.")
+  end
+  UI.CardEnd()
+
+  UI.CardStart("Rotations-macro (en knapp)", ACCENT)
+  local body, why = FL.BuildRotation()
+  if body then
+    UI.Line("|cffffffff" .. body:gsub("#showtooltip\n", "") .. "|r")
+    UI.Small(why .. " Byggs för formen du är i nu.")
+  else
+    UI.Small(why)
+  end
+  UI.Button("macro", "Skapa / uppdatera macro", function() FL.UpdateMacro(false, true) end, 200)
+  UI.Toggle("macroAuto", "Uppdatera macron automatiskt efter varje fight",
+    "Om dina fights visar en snabbare öppning eller att manan brukar ta slut byts macron ut – alltid utanför strid.",
+    function() return db.macroAuto end,
+    function(v) db.macroAuto = v end)
+  UI.Small("Varje tryck castar nästa spell i listan. Den börjar om när du byter target eller striden tar slut. Den är fast (kan inte tänka som rådgivaren) och fastnar på en spell som misslyckas (t.ex. utom räckhåll) tills den lyckas. Du trycker själv varje gång – inget castas automatiskt.")
+  UI.CardEnd()
+
+  UI.CardStart("Data", RED)
+  UI.Line(string.format("%d fights sparade · %d byggen", #db.fights, db.buildCount or 0), { 0.8, 0.8, 0.85 })
+  UI.Button("reset", "Radera alla fights", function() StaticPopup_Show("FIGHTLOG_RESET") end, 160)
+  UI.CardEnd()
+
+  UI.Small("Kommandona fungerar fortfarande om du vill: /fl rad · /fl ko · /fl flytta · /fl tyst")
+end
+
+-- sista fliken (Inställningar) visas som ett kugghjul så att alla får plats
+local TABS = { "Tips", "Former", "Öppningar", "Abilities", "Spells", "Passiva", "Fiender", "Mana", "Byggen",
+  "|TInterface\\Icons\\INV_Misc_Gear_01:16:16:0:0:64:64:5:59:5:59|t" }
+local RENDER = { RenderTips, RenderForms, RenderOpeners, RenderAbilities, RenderSpells, RenderPassives, RenderEnemies,
+  RenderMana, RenderBuilds, RenderSettings }
+
+local function UpdateThumb(f)
+  local sc = f.scroll
+  sc:UpdateScrollChildRect()
+  local range = sc:GetVerticalScrollRange()
+  if range <= 1 then f.thumb:Hide() return end
+  local h = sc:GetHeight()
+  local th = math.max(24, h * h / (h + range))
+  local pos = (h - th) * (sc:GetVerticalScroll() / range)
+  f.thumb:ClearAllPoints()
+  f.thumb:SetPoint("TOPRIGHT", sc, "TOPRIGHT", 12, -pos)
+  f.thumb:SetHeight(th)
+  f.thumb:Show()
+end
+
+local function SetTab(f, i)
+  for j, b in ipairs(f.tabs) do
+    local on = (j == i)
+    b.text:SetTextColor(on and 1 or 0.6, on and 1 or 0.6, on and 1 or 0.65)
+    b.line:SetShown(on)
+  end
+end
+
+local function CreateWindow()
+  local f = CreateFrame("Frame", "FightLogFrame", UIParent, "BackdropTemplate")
+  f:SetSize(W + 48, 540)
+  f:SetPoint("CENTER")
+  f:SetFrameStrata("HIGH")
+  f:SetClampedToScreen(true)
+  f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+  f:SetBackdropColor(0.05, 0.05, 0.07, 0.96)
+  f:SetBackdropBorderColor(0.22, 0.22, 0.27, 1)
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", f.StopMovingOrSizing)
+  tinsert(UISpecialFrames, "FightLogFrame")
+
+  -- titelrad
+  local bar = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+  bar:SetColorTexture(0.09, 0.09, 0.12, 1)
+  bar:SetPoint("TOPLEFT", 1, -1)
+  bar:SetPoint("TOPRIGHT", -1, -1)
+  bar:SetHeight(36)
+  local icon = f:CreateTexture(nil, "ARTWORK")
+  icon:SetTexture("Interface\\Icons\\Ability_Druid_Maul")
+  icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  icon:SetSize(22, 22)
+  icon:SetPoint("TOPLEFT", 12, -8)
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+  title:SetText("FightLog")
+  title:SetTextColor(ACCENT[1], ACCENT[2], ACCENT[3])
+  f.info = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.info:SetPoint("LEFT", title, "RIGHT", 12, -1)
+  f.info:SetTextColor(0.6, 0.6, 0.66)
+  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", 2, 2)
+
+  -- flikar
+  f.tabs = {}
+  local x = 14
+  for i, name in ipairs(TABS) do
+    local b = CreateFrame("Button", nil, f)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.text:SetPoint("CENTER", 0, 1)
+    b.text:SetText(name)
+    local w = b.text:GetStringWidth() + 22
+    b:SetSize(w, 26)
+    b:SetPoint("TOPLEFT", x, -42)
+    x = x + w + 2
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetColorTexture(1, 1, 1, 0.06)
+    hl:SetAllPoints()
+    b.line = b:CreateTexture(nil, "ARTWORK")
+    b.line:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+    b.line:SetPoint("BOTTOMLEFT", 6, 0)
+    b.line:SetPoint("BOTTOMRIGHT", -6, 0)
+    b.line:SetHeight(2)
+    b:SetScript("OnClick", function()
+      db.tab = i
+      f.scroll:SetVerticalScroll(0)
+      FL.Refresh()
+    end)
+    f.tabs[i] = b
+  end
+  local sep = f:CreateTexture(nil, "ARTWORK")
+  sep:SetColorTexture(0.22, 0.22, 0.27, 1)
+  sep:SetPoint("TOPLEFT", 1, -69)
+  sep:SetPoint("TOPRIGHT", -1, -69)
+  sep:SetHeight(1)
+
+  -- innehåll (scrolla med mushjulet)
+  local scroll = CreateFrame("ScrollFrame", nil, f)
+  scroll:SetPoint("TOPLEFT", 20, -82)
+  scroll:SetPoint("BOTTOMRIGHT", -28, 14)
+  local child = CreateFrame("Frame", nil, scroll)
+  child:SetSize(W, 10)
+  scroll:SetScrollChild(child)
+  scroll:EnableMouseWheel(true)
+  scroll:SetScript("OnMouseWheel", function(self, delta)
+    local range = self:GetVerticalScrollRange()
+    local v = math.max(0, math.min(range, self:GetVerticalScroll() - delta * 50))
+    self:SetVerticalScroll(v)
+    UpdateThumb(f)
+  end)
+  f.scroll, f.child = scroll, child
+  f.thumb = f:CreateTexture(nil, "OVERLAY")
+  f.thumb:SetColorTexture(1, 1, 1, 0.18)
+  f.thumb:SetWidth(4)
+
+  f:Hide()
+  return f
+end
+
+function FL.Refresh()
+  local f = FL.frame
+  if not f or not f:IsShown() then return end
+  local tab = db.tab or 1
+  if tab > #TABS then tab = 1 end
+  SetTab(f, tab)
+  local list = ComparableFights()
+  f.info:SetText(string.format("Nivå %d ±1  ·  %d jämförbara av %d fights", UnitLevel("player"), #list, #db.fights))
+  UI.Begin(f.child)
+  RENDER[tab](list)
+  UI.Finish()
+  local sc = f.scroll
+  sc:UpdateScrollChildRect()
+  if sc:GetVerticalScroll() > sc:GetVerticalScrollRange() then sc:SetVerticalScroll(sc:GetVerticalScrollRange()) end
+  UpdateThumb(f)
+end
+
+function FL.Toggle()
+  FL.frame = FL.frame or CreateWindow()
+  if FL.frame:IsShown() then FL.frame:Hide() return end
+  FL.frame:Show()
+  FL.Refresh()
+end
+
+------------------------------------------------------------------------
+-- Kommandon
+------------------------------------------------------------------------
+SLASH_FIGHTLOG1 = "/fl"
+SLASH_FIGHTLOG2 = "/fightlog"
+SlashCmdList.FIGHTLOG = function(msg)
+  msg = strtrim(msg or ""):lower()
+  if msg == "cd" then
+    FL.DebugCooldowns()
+  elseif msg == "ko" or msg == "kö" or msg == "queue" then
+    db.queue = not db.queue
+    FL.UpdateQueueFrame(advice.queue or {})
+    Print(db.queue and "Kö-rutan på: nästa attack visas nära karaktären." or "Kö-rutan av.")
+  elseif msg == "flytta" or msg == "move" then
+    local unlocked = FL.ToggleQueueMove()
+    Print(unlocked and "Kö-rutan är upplåst – dra den dit du vill och skriv /fl flytta igen för att låsa."
+      or "Kö-rutan är låst.")
+  elseif msg == "rad" or msg == "advisor" then
+    db.advisor = not db.advisor
+    if not db.advisor then UpdateAdvisor() end
+    Print(db.advisor and "Spellrådgivaren på: bästa knappen lyser när du har en fiende som target."
+      or "Spellrådgivaren av.")
+    if FL.frame and FL.frame:IsShown() then FL.Refresh() end
+  elseif msg == "tyst" or msg == "chat" then
+    db.chat = not db.chat
+    Print(db.chat and "Sammanfattning efter varje fight: på." or "Sammanfattning efter varje fight: av.")
+  elseif msg == "reset ja" then
+    FightLogDB = nil
+    ReloadUI()
+  elseif msg == "reset" then
+    Print("Skriv |cffffffff/fl reset ja|r för att radera alla fights.")
+  elseif msg == "hjalp" or msg == "help" then
+    Print("/fl – öppna/stäng analysen (Tips, Öppningar, Abilities, Byggen)")
+    Print("/fl tyst – slå av/på raden i chatten efter varje fight")
+    Print("/fl rad – slå av/på spellrådgivaren (bästa knappen lyser)")
+    Print("/fl ko – slå av/på kö-rutan (nästa attack nära karaktären) · /fl flytta – flytta den")
+    Print("/fl reset ja – radera alla fights")
+  else
+    FL.Toggle()
+  end
+end
+
+------------------------------------------------------------------------
+-- Händelser
+------------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
+ev:SetScript("OnEvent", function(self, event, ...)
+  if event == "ADDON_LOADED" then
+    if ... ~= ADDON then return end
+    FightLogDB = FightLogDB or {}
+    db = FightLogDB
+    db.fights = db.fights or {}
+    db.builds = db.builds or {}
+    db.buildCount = db.buildCount or 0
+    if db.chat == nil then db.chat = true end
+    if db.advisor == nil then db.advisor = true end
+    if db.queue == nil then db.queue = true end
+    -- Spellrådgivaren: räkna om 4 gånger/s, läs om tooltips när spells/gear/nivå ändras
+    C_Timer.NewTicker(0.25, UpdateAdvisor)
+    C_Timer.NewTicker(0.1, function() FL.UpdateBuffBars() end)   -- buff-timrar
+    self:RegisterEvent("SPELLS_CHANGED")
+    self:RegisterEvent("CHARACTER_POINTS_CHANGED")   -- ny talangpoäng
+    -- fiendernas casts (target + nameplates) – lär oss vad varje mobtyp gör
+    self:RegisterEvent("UNIT_SPELLCAST_START")
+    self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
+    -- fiendelogg: mobs du ser
+    self:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+    self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+    -- rad i tooltipen på fiender (caster/helar sig/castar)
+    if TooltipDataProcessor and Enum and Enum.TooltipDataType then
+      TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tt)
+        if tt ~= GameTooltip or not tt.GetUnit then return end
+        local _, unit = tt:GetUnit()
+        FL.AddEnemyTooltip(tt, unit)
+      end)
+    elseif GameTooltip:HasScript("OnTooltipSetUnit") then
+      GameTooltip:HookScript("OnTooltipSetUnit", function(tt)
+        local _, unit = tt:GetUnit()
+        FL.AddEnemyTooltip(tt, unit)
+      end)
+    end
+    -- proc-glöd på knappar (finns inte i alla klientversioner)
+    pcall(self.RegisterEvent, self, "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
+    pcall(self.RegisterEvent, self, "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
+    self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+    self:RegisterEvent("PLAYER_LEVEL_UP")
+    self:UnregisterEvent("ADDON_LOADED")
+    self:RegisterEvent("PLAYER_REGEN_DISABLED")
+    self:RegisterEvent("PLAYER_REGEN_ENABLED")
+    self:RegisterEvent("PLAYER_DEAD")
+    self:RegisterEvent("PLAYER_TARGET_CHANGED")
+    self:RegisterEvent("UNIT_HEALTH")
+    self:RegisterEvent("UNIT_FLAGS")
+    self:RegisterEvent("UNIT_COMBAT")
+    self:RegisterEvent("UNIT_THREAT_LIST_UPDATE")
+    self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    -- Extra säkerhet: knapptryck på actionbaren. Om spelet döljer cast-händelsen
+    -- för en spell med cooldown antecknar vi ändå cooldownen.
+    if UseAction then
+      hooksecurefunc("UseAction", function(slot)
+        local kind, id = GetActionInfo(slot)
+        if kind ~= "spell" or not id or not db then return end
+        if OnCooldown(id) or BaseCooldown(id) <= GCD then return end
+        local usable = (C_Spell and C_Spell.IsSpellUsable and C_Spell.IsSpellUsable(id))
+          or (IsUsableSpell and IsUsableSpell(id))
+        if usable then C_Timer.After(0.3, function() FL.NoteCooldown(id) end) end
+      end)
+    end
+    -- Vila: varje sekund utanför strid där du står still och manan stiger
+    -- (mana eller liv stiger medan du står still = vila, även för Bear/Cat som vilar för liv)
+    local lastHp
+    C_Timer.NewTicker(1, function()
+      if fight or UnitAffectingCombat("player") then
+        lastPowerPct, lastHp = nil, nil
+        return
+      end
+      local pct, hp = PowerPct(), HealthPct("player")
+      local still = GetUnitSpeed("player") == 0
+      local manaUp = pct and lastPowerPct and pct > lastPowerPct
+      local hpUp = hp and lastHp and hp > lastHp
+      if still and (manaUp or hpUp) then restAcc = restAcc + 1 end
+      lastPowerPct, lastHp = pct, hp
+    end)
+  elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+    local _, _, spellID = ...
+    spellID = Safe(spellID)
+    if spellID then OnCast(spellID) end
+  elseif event == "SPELLS_CHANGED" or event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP"
+      or event == "CHARACTER_POINTS_CHANGED" then
+    FL.ClearSpellCache()
+    FL.ClearKindCache()
+    FL.ClearPassiveCache()
+  elseif event == "NAME_PLATE_UNIT_ADDED" then
+    FL.NoteEnemy((...))
+  elseif event == "UPDATE_MOUSEOVER_UNIT" then
+    FL.NoteEnemy("mouseover")
+  elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+    local unit, _, spellID = ...
+    if unit and unit ~= "player" then FL.NoteEnemyCast(unit, spellID) end
+  elseif event == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW" then
+    local id = Safe((...))
+    if id then FL.procs[id] = true end
+  elseif event == "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE" then
+    local id = Safe((...))
+    if id then FL.procs[id] = nil end
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    StartFight()
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    wipe(FL.procs)   -- procs gäller bara i striden
+    -- vänta en stund så att mobbens död hinner registreras
+    local ending = fight
+    if ending then C_Timer.After(0.3, function() FinishFight(ending) end) end
+  elseif event == "PLAYER_DEAD" then
+    if fight then fight.died = true end
+  elseif event == "PLAYER_TARGET_CHANGED" then
+    FL.NoteEnemy("target")   -- fiendeloggen
+    if fight then
+      SetPrimary("target")
+      NoteEnemy("target")
+    end
+  elseif event == "UNIT_HEALTH" or event == "UNIT_FLAGS" then
+    local unit = ...
+    if not fight or not unit then return end
+    if unit == "player" then
+      local pct = HealthPct("player")
+      if pct and pct < fight.hpMin then fight.hpMin = pct end
+    else
+      CheckPrimaryDeath(unit)
+    end
+  elseif event == "UNIT_COMBAT" or event == "UNIT_THREAT_LIST_UPDATE" then
+    local unit = ...
+    if fight and unit and unit ~= "player" then
+      NoteEnemy(unit)
+      CheckPrimaryDeath(unit)
+    end
+  end
+end)

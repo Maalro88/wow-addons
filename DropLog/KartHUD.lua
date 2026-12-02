@@ -1,0 +1,401 @@
+-- KartHUD (del av DropLog): minikartan stor och genomskinlig mitt på skärmen.
+-- Klick går rakt igenom kartan, så du spelar som vanligt. Örter/malm från
+-- Find Herbs/Minerals, quest-pinnar och vägar syns utspridda runt karaktären.
+local HUD = {}
+_G.KartHUD = HUD
+
+local hudFrame, button
+local saved            -- minikartans läge innan HUD:en slogs på
+local active = false
+
+local function Print(msg)
+  DEFAULT_CHAT_FRAME:AddMessage("|cff66ddaaKartHUD:|r " .. tostring(msg))
+end
+
+local function Cfg()
+  DropLogDB = DropLogDB or {}
+  DropLogDB.hud = DropLogDB.hud or {}
+  local c = DropLogDB.hud
+  c.alpha = c.alpha or 0        -- terrängens synlighet (0–1). 0 = bara pinnarna. Pinnar syns alltid fullt.
+  if not c.v3 then              -- äldre standardvärden (50 % / 15 %) » nu bara pinnar
+    if c.alpha == 0.5 or c.alpha == 0.15 then c.alpha = 0 end
+    c.v2, c.v3 = true, true
+  end
+  c.size = c.size or 0.6        -- andel av skärmens höjd
+  if c.rotate == nil then c.rotate = true end   -- kartan vrids med dig (som FarmHud)
+  -- hur långt under skärmens mitt pilen ska sitta (andel av skärmhöjden) – vid fötterna
+  c.y = c.y or 0.11
+  return c
+end
+
+
+-- Knappar runt minikartan (addon-knappar, zoom, spårning, klocka) göms i HUD-läge.
+-- Pinnar (quests, örter, malm …) får vara kvar – det är dem du vill se.
+local function ShouldHide(child)
+  if not child:IsShown() then return false end
+  local name = child.GetName and child:GetName()
+  if not name then return false end
+  name = name:lower()
+  if name:find("pin") then return false end
+  return name:find("libdbicon") or name:find("minimap") or name:find("button")
+    or name:find("gametime") or name:find("clock") or name:find("tracking")
+end
+
+-- Pinnar (quest-ikoner m.m. från addons) flyttas till ett eget lager ovanpå
+-- kartan, så att terrängen kan tonas bort medan pinnarna syns fullt.
+-- Spelets egna prickar (örter/malm) sitter ihop med terrängen och tonas med den.
+local pinLayer, pinTicker
+
+-- Stora ramar (kantringar, kompass, överlägg) är dekoration, inte pinnar
+local function IsDecoration(child)
+  local w, h = child:GetWidth() or 0, child:GetHeight() or 0
+  -- pinnar är små ikoner (~10–30 px); allt större än en tredjedel av den
+  -- vanliga minikartan (kantring, kompass, överlägg) räknas som dekoration
+  local limit = math.max(40, (saved and saved.w or 140) * 0.3)
+  return w > limit or h > limit
+end
+
+local function MovePins()
+  if not saved then return end
+  for _, child in ipairs({ Minimap:GetChildren() }) do
+    if not saved.isHidden[child] and not saved.isMoved[child] then
+      if IsDecoration(child) then
+        if child:IsShown() then
+          child:Hide()
+          saved.hidden[#saved.hidden + 1] = child
+        end
+        saved.isHidden[child] = true
+      else
+        saved.isMoved[child] = true
+        saved.moved[#saved.moved + 1] = child
+        child:SetParent(pinLayer)   -- ankarpunkten mot Minimap behålls, så platsen stämmer
+      end
+    end
+  end
+end
+
+-- Quest-, task- och arkeologiområden ("blobs"): blå kant, prickig ring, fyllnad.
+-- Blizzard har inga funktioner för att läsa av värdena, så vi sätter
+-- dem till 0 i HUD-läge och tillbaka till fullt synliga efteråt.
+local BLOB_SETTERS = {
+  "SetQuestBlobRingAlpha", "SetQuestBlobInsideAlpha", "SetQuestBlobOutsideAlpha",
+  "SetTaskBlobRingAlpha", "SetTaskBlobInsideAlpha", "SetTaskBlobOutsideAlpha",
+  "SetArchBlobRingAlpha", "SetArchBlobInsideAlpha", "SetArchBlobOutsideAlpha",
+}
+local BLOB_SCALARS = { "SetQuestBlobRingScalar", "SetTaskBlobRingScalar", "SetArchBlobRingScalar" }
+
+local function SetBlobs(visible)
+  local a = visible and 1 or 0
+  for _, fn in ipairs(BLOB_SETTERS) do
+    if Minimap[fn] then pcall(Minimap[fn], Minimap, a) end
+  end
+  for _, fn in ipairs(BLOB_SCALARS) do
+    if Minimap[fn] then pcall(Minimap[fn], Minimap, visible and 1 or 0) end
+  end
+end
+
+local function Enable()
+  if active then return end
+  local c = Cfg()
+  saved = {
+    parent = Minimap:GetParent(), points = {},
+    w = Minimap:GetWidth(), h = Minimap:GetHeight(),
+    scale = Minimap:GetScale(), alpha = Minimap:GetAlpha(),
+    strata = Minimap:GetFrameStrata(), level = Minimap:GetFrameLevel(),
+    mouse = Minimap:IsMouseEnabled(), zoom = Minimap:GetZoom(),
+    rotate = GetCVar("rotateMinimap"),
+    cluster = MinimapCluster and MinimapCluster:IsShown(),
+    hidden = {}, isHidden = {}, moved = {}, isMoved = {}, regions = {},
+  }
+  -- minikartans egna texturer (kant, skugga, kompassring) göms också
+  for _, r in ipairs({ Minimap:GetRegions() }) do
+    if r:IsShown() then
+      r:Hide()
+      saved.regions[#saved.regions + 1] = r
+    end
+  end
+  for i = 1, Minimap:GetNumPoints() do saved.points[i] = { Minimap:GetPoint(i) } end
+  for _, child in ipairs({ Minimap:GetChildren() }) do
+    if ShouldHide(child) then
+      child:Hide()
+      saved.hidden[#saved.hidden + 1] = child
+      saved.isHidden[child] = true
+    end
+  end
+
+  hudFrame = hudFrame or CreateFrame("Frame", "KartHUDFrame", UIParent)
+  hudFrame:SetAllPoints(UIParent)
+  hudFrame:SetFrameStrata("BACKGROUND")
+  hudFrame:Show()
+
+  local size = UIParent:GetHeight() * c.size
+  Minimap:SetParent(hudFrame)
+  Minimap:ClearAllPoints()
+  Minimap:SetPoint("CENTER", hudFrame, "CENTER", 0, -UIParent:GetHeight() * c.y)   -- pilen vid fötterna
+  Minimap:SetScale(1)
+  Minimap:SetSize(size, size)
+  Minimap:SetAlpha(c.alpha)
+  Minimap:SetFrameStrata("BACKGROUND")
+  Minimap:EnableMouse(false)            -- klick går igenom till världen
+  -- Masken styr vad av terrängen som ritas. Forever verkar strunta i SetAlpha för
+  -- terrängen, så på 0 % används en helt genomskinlig mask: ingen terräng alls.
+  if c.alpha <= 0 then
+    Minimap:SetMaskTexture("Interface\\AddOns\\DropLog\\media\\empty")
+  else
+    Minimap:SetMaskTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")   -- rund kant
+  end
+  if c.rotate then SetCVar("rotateMinimap", "1") end
+  if MinimapCluster then MinimapCluster:Hide() end   -- den tomma ramen uppe i hörnet
+  if not c.areas then SetBlobs(false) end            -- inga blå quest-områden i HUD:en
+
+  -- pinnlagret: samma plats som kartan, men alltid fullt synligt
+  pinLayer = pinLayer or CreateFrame("Frame", "KartHUDPins", hudFrame)
+  pinLayer:SetParent(hudFrame)
+  pinLayer:ClearAllPoints()
+  pinLayer:SetAllPoints(Minimap)
+  pinLayer:SetFrameStrata("LOW")
+  pinLayer:SetAlpha(1)
+  pinLayer:Show()
+  MovePins()
+  -- addons skapar nya pinnar hela tiden (nya quests, noder): flytta upp dem också
+  pinTicker = C_Timer.NewTicker(0.5, MovePins)
+  -- tvinga minikartan att rita om i nya storleken
+  local z = Minimap:GetZoom()
+  Minimap:SetZoom(z > 0 and z - 1 or z + 1)
+  Minimap:SetZoom(z)
+
+  active = true
+  HUD.UpdateButton()
+end
+
+local function Disable()
+  if not active or not saved then return end
+  if pinTicker then pinTicker:Cancel() pinTicker = nil end
+  for _, child in ipairs(saved.moved) do child:SetParent(Minimap) end
+  if pinLayer then pinLayer:Hide() end
+  Minimap:SetParent(saved.parent)
+  Minimap:ClearAllPoints()
+  for _, p in ipairs(saved.points) do Minimap:SetPoint(unpack(p)) end
+  Minimap:SetScale(saved.scale)
+  Minimap:SetSize(saved.w, saved.h)
+  Minimap:SetAlpha(saved.alpha)
+  Minimap:SetFrameStrata(saved.strata)
+  Minimap:SetFrameLevel(saved.level)
+  Minimap:EnableMouse(saved.mouse)
+  Minimap:SetMaskTexture("Textures\\MinimapMask")
+  SetCVar("rotateMinimap", saved.rotate or "0")
+  for _, child in ipairs(saved.hidden) do child:Show() end
+  for _, r in ipairs(saved.regions) do r:Show() end
+  if MinimapCluster and saved.cluster then MinimapCluster:Show() end
+  SetBlobs(true)   -- quest-områdena syns igen på vanliga minikartan
+  local z = saved.zoom or Minimap:GetZoom()
+  Minimap:SetZoom(z > 0 and z - 1 or z + 1)
+  Minimap:SetZoom(z)
+  if hudFrame then hudFrame:Hide() end
+  active = false
+  saved = nil
+  HUD.UpdateButton()
+end
+
+function HUD.Toggle()
+  if active then Disable() else Enable() end
+end
+KartHUD_Toggle = HUD.Toggle   -- för tangentbindningen
+
+-- Ändra en inställning medan HUD:en är på: slå av och på igen
+local function Reapply()
+  if active then
+    Disable()
+    Enable()
+  end
+end
+
+------------------------------------------------------------------------
+-- Knapp vid minikartan (klick = visa/dölj, Shift + dra = flytta)
+------------------------------------------------------------------------
+function HUD.UpdateButton()
+  if not button then return end
+  button.icon:SetDesaturated(not active)
+  button.glow:SetShown(active)
+end
+
+local function CreateButton()
+  local b = CreateFrame("Button", "KartHUDButton", UIParent)
+  b:SetSize(28, 28)
+  b:SetFrameStrata("MEDIUM")
+  b:SetMovable(true)
+  b:SetClampedToScreen(true)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:RegisterForDrag("LeftButton")
+
+  b.icon = b:CreateTexture(nil, "ARTWORK")
+  b.icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+  b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  b.icon:SetPoint("TOPLEFT", 4, -4)
+  b.icon:SetPoint("BOTTOMRIGHT", -4, 4)
+  local ring = b:CreateTexture(nil, "OVERLAY")
+  ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+  ring:SetSize(48, 48)
+  ring:SetPoint("TOPLEFT", -1, 1)
+  b.glow = b:CreateTexture(nil, "BACKGROUND")
+  b.glow:SetColorTexture(0.4, 0.87, 0.67, 0.6)
+  b.glow:SetPoint("TOPLEFT", 2, -2)
+  b.glow:SetPoint("BOTTOMRIGHT", -2, 2)
+  b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+  -- Startplats: nedre vänstra kanten av minikartan, eller där du flyttade den
+  local c = Cfg()
+  if c.btnPos then
+    b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", c.btnPos[1], c.btnPos[2])
+  else
+    b:SetPoint("CENTER", Minimap, "BOTTOMLEFT", 8, 8)
+    -- frikoppla från minikartan så att knappen står kvar när kartan flyttas till mitten
+    local x, y = b:GetCenter()
+    if x then
+      b:ClearAllPoints()
+      b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+    end
+  end
+
+  b:SetScript("OnClick", function(_, mouse)
+    if mouse == "RightButton" then
+      Print("Vänsterklick: visa/dölj · Shift + dra: flytta knappen · /hud hjälp för inställningar")
+    else
+      HUD.Toggle()
+    end
+  end)
+  b:SetScript("OnDragStart", function(self) if IsShiftKeyDown() then self:StartMoving() end end)
+  b:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local x, y = self:GetCenter()
+    Cfg().btnPos = { x, y }
+  end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("KartHUD")
+    GameTooltip:AddLine("Klick: stor genomskinlig karta mitt på skärmen", 1, 1, 1)
+    GameTooltip:AddLine("Shift + dra: flytta knappen", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("/hud hjälp – genomskinlighet, storlek, rotation", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  button = b
+  HUD.UpdateButton()
+end
+
+------------------------------------------------------------------------
+-- /hud
+------------------------------------------------------------------------
+BINDING_HEADER_KARTHUD = "KartHUD (DropLog)"
+BINDING_NAME_KARTHUD_TOGGLE = "Visa/dölj kart-HUD"
+
+SLASH_KARTHUD1 = "/hud"
+SlashCmdList.KARTHUD = function(msg)
+  msg = strtrim(msg or ""):lower()
+  local cmd, val = msg:match("^(%S+)%s*(%-?%d*)")
+  local c = Cfg()
+  if cmd == "alfa" or cmd == "alpha" then
+    local v = tonumber(val)
+    if v then c.alpha = math.max(0, math.min(100, v)) / 100 end
+    Print(string.format("Terrängen: %d%% synlig (pinnarna syns alltid fullt). 0 = bara pinnar.", c.alpha * 100))
+    Reapply()
+  elseif cmd == "storlek" or cmd == "size" then
+    local v = tonumber(val)
+    if v then c.size = math.max(30, math.min(100, v)) / 100 end
+    Print(string.format("Storlek: %d%% av skärmens höjd.", c.size * 100))
+    Reapply()
+  elseif cmd == "rotera" or cmd == "rotate" then
+    c.rotate = not c.rotate
+    Print(c.rotate and "Kartan vrids med dig i HUD-läge." or "Kartan är fast (norr uppåt) i HUD-läge.")
+    Reapply()
+  elseif cmd == "pil" or cmd == "y" then
+    local v = tonumber(val)
+    if v then c.y = math.max(-40, math.min(40, v)) / 100 end
+    Print(string.format("Pilen sitter %d%% av skärmhöjden under mitten. Större tal = längre ner (t.ex. /hud pil 15).", c.y * 100))
+    Reapply()
+  elseif cmd == "omraden" or cmd == "områden" or cmd == "areas" then
+    c.areas = not c.areas
+    Print(c.areas and "Quest-områdena (blå kant/ring) visas i HUD:en." or "Quest-områdena döljs i HUD:en – bara pinnar.")
+    Reapply()
+  elseif cmd == "test" then
+    -- Testa varifrån något kommer: växla pinnlagret och terrängen var för sig
+    if not active then Print("Öppna HUD:en först (Shift+N).") return end
+    local step = (HUD.testStep or 0) % 3 + 1
+    HUD.testStep = step
+    if step == 1 then
+      pinLayer:Hide()
+      Minimap:SetAlpha(c.alpha)
+      Print("Test 1/3: PINNLAGRET DOLT. Syns linjerna fortfarande? Då kommer de från minikartan. Skriv /hud test igen.")
+    elseif step == 2 then
+      pinLayer:Show()
+      Minimap:Hide()
+      Print("Test 2/3: MINIKARTAN DOLD (bara pinnar). Syns linjerna? Då kommer de från en pinne/ett addon. Skriv /hud test igen.")
+    else
+      Minimap:Show()
+      pinLayer:Show()
+      Print("Test 3/3: allt tillbaka som vanligt.")
+    end
+  elseif cmd == "debug" then
+    Print(string.format("HUD %s · terräng %d%% · minikartans alfa nu %.2f · mask: %s",
+      active and "på" or "av", c.alpha * 100, Minimap:GetAlpha(), c.alpha <= 0 and "genomskinlig" or "rund"))
+    if saved then
+      Print(string.format("Gömda ramar: %d · lyfta pinnar: %d · gömda texturer: %d",
+        #saved.hidden, #saved.moved, #saved.regions))
+      for i, ch in ipairs(saved.hidden) do
+        if i > 12 then break end
+        Print(string.format("  gömd: %s (%dx%d)", ch:GetName() or "namnlös", ch:GetWidth() or 0, ch:GetHeight() or 0))
+      end
+    end
+    for _, ch in ipairs({ Minimap:GetChildren() }) do
+      Print(string.format("  kvar på kartan: %s (%dx%d) %s", ch:GetName() or "namnlös",
+        ch:GetWidth() or 0, ch:GetHeight() or 0, ch:IsShown() and "synlig" or "dold"))
+    end
+    Print("Tips: håll musen över en blå linje och skriv /fstack – då syns vilken ram som ritar den.")
+  elseif cmd == "knapp" then
+    c.btnPos = nil
+    if button then button:Hide() button = nil end
+    CreateButton()
+    Print("Knappen är tillbaka vid minikartan.")
+  elseif cmd == "hjalp" or cmd == "hjälp" or cmd == "help" then
+    Print("Shift+N eller /hud – visa/dölj")
+    Print("/hud alfa 0 – bara pinnarna (standard). Högre värde (t.ex. 30) visar terrängen och spelets egna ört-/malmprickar")
+    Print("/hud storlek 60 – storlek i % av skärmens höjd (30–100)")
+    Print("/hud rotera – kartan vrids med dig / norr uppåt")
+    Print("/hud pil 11 – hur långt under mitten pilen sitter (% av skärmhöjden), så den hamnar vid fötterna")
+    Print("/hud områden – visa/dölj de blå quest-områdena i HUD:en (dolda som standard)")
+    Print("/hud knapp – flytta tillbaka knappen till minikartan")
+    Print("Tangent: Esc » Key Bindings » AddOns » KartHUD")
+  else
+    HUD.Toggle()
+  end
+end
+
+------------------------------------------------------------------------
+-- Start / avslut
+------------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_LOGOUT")
+ev:SetScript("OnEvent", function(_, event)
+  if event == "PLAYER_LOGIN" then
+    CreateButton()
+    -- Shift+N som tangent, en gång (sedan bestämmer du själv i Key Bindings)
+    local c = Cfg()
+    if not c.keySet and not InCombatLockdown() then
+      local key = "SHIFT-N"
+      local before = GetBindingAction(key)
+      if before == "" or before == "KARTHUD_TOGGLE" then
+        SetBinding(key, "KARTHUD_TOGGLE")
+        SaveBindings(GetCurrentBindingSet())
+        Print("Shift+N visar/döljer kart-HUD:en.")
+      else
+        Print(string.format("Shift+N används redan till \"%s\" – välj en tangent i Esc » Key Bindings » AddOns » KartHUD, eller använd knappen vid minikartan.",
+          _G["BINDING_NAME_" .. before] or before))
+      end
+      c.keySet = true
+    end
+  elseif event == "PLAYER_LOGOUT" then
+    -- lägg tillbaka minikartan innan spelet sparar fönsterlägen (och vid /reload)
+    Disable()
+  end
+end)
