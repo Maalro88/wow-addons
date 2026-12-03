@@ -158,7 +158,12 @@ local function Enable()
   pinLayer:Show()
   MovePins()
   -- addons skapar nya pinnar hela tiden (nya quests, noder): flytta upp dem också
-  pinTicker = C_Timer.NewTicker(0.5, MovePins)
+  -- Spelet sätter tillbaka quest-områdena (blå linjer) när questloggen ändras
+  -- eller du byter zon, så de göms igen varje halvsekund.
+  pinTicker = C_Timer.NewTicker(0.5, function()
+    MovePins()
+    if not Cfg().areas then SetBlobs(false) end
+  end)
   -- tvinga minikartan att rita om i nya storleken
   local z = Minimap:GetZoom()
   Minimap:SetZoom(z > 0 and z - 1 or z + 1)
