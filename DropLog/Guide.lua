@@ -92,6 +92,8 @@ local PAGES = {
       "· " .. "|cffff4433AVBRYT!|r – mobben castar (helar sig), använd ditt avbrott.\n" ..
       "· " .. "Prickarna: 1 = nära/melee, 2 = mellan, 3 = max räckvidd. " .. G .. "Grönt|r ok, " .. O .. "orange|r yttersta kanten, |cffff5555rött|r för långt bort. Targetar du en vän visas dina heals och buffar.\n" ..
       "· Påminnelser om buffar som saknas, Seal/Aura (Paladin) och cooldowns att använda.\n\n" ..
+      O .. "Över fienderna|r (namnplattorna, tangenten V)\n\n" ..
+      "Dina kombopoäng (Rogue, Druid i Cat Form) syns som 5 prickar över din target. Dina egna debuffs – gift, DoTs, roots – syns som ikoner med sekunder kvar över varje fiende.\n\n" ..
       O .. "Buff-barer|r\n\n" ..
       "En bar per buff du själv kan sätta. Alla barer är lika långa och fylls från vänster till höger – full röd blinkande bar = " .. Y .. "SÄTT IGEN|r.\n" ..
       C("Shift + dra") .. " – flytta barerna."

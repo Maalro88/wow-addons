@@ -3474,6 +3474,10 @@ local function RenderSettings()
     "En bar per buff du själv kan sätta (Seal, Blessing, Mark of the Wild …). Alla barer är lika långa och fylls från vänster till höger medan tiden går – en 1-timmes buff fylls bara långsammare än en på 30 s. Orange när det är lite kvar. Full röd blinkande bar = slut, sätt den igen. Kortast tid längst ner, längre buffar ovanför. Flytta: håll Shift och dra med vänster musknapp.",
     function() return db.buffBars ~= false end,
     function(v) db.buffBars = v end)
+  UI.Toggle("plates", "Kombopoäng och dina debuffs över fienderna",
+    "Över fiendens namnplatta: dina kombopoäng (Rogue, Druid i Cat Form) på din target som 5 prickar, och ikoner för dina egna debuffs på varje fiende – gift, DoTs, Sunder, roots – med sekunder kvar (röda sista 3 s) och antal stackar. Kräver att fiendernas namnplattor är på (tangenten V).",
+    function() return db.plates ~= false end,
+    function(v) db.plates = v end)
   UI.CardEnd()
 
   UI.CardStart("Kö-rutan", BLUE)
@@ -3751,6 +3755,156 @@ SlashCmdList.FIGHTLOG = function(msg)
 end
 
 ------------------------------------------------------------------------
+-- Över fiendernas huvud (nameplates): dina kombopoäng på din target och
+-- dina egna debuffs (gift, DoTs, Sunder, roots …) med tid kvar på varje
+-- fiende. Kräver att fiendernas namnplattor är på (tangenten V).
+------------------------------------------------------------------------
+local PLATE_ICON, PLATE_MAX_ICONS, COMBO_MAX = 18, 6, 5
+local plateFrames = {}   -- [nameplate] = vår ram
+
+local function UsesCombo()
+  local _, class = UnitClass("player")
+  if class == "ROGUE" then return true end
+  -- druid i Cat Form (energy)
+  return class == "DRUID" and UnitPowerType("player") == 3
+end
+
+local function ComboPoints()
+  local n
+  if GetComboPoints then
+    local ok, v = pcall(GetComboPoints, "player", "target")
+    if ok then n = Safe(v) end
+  end
+  if not n and UnitPower and Enum and Enum.PowerType and Enum.PowerType.ComboPoints then
+    local ok, v = pcall(UnitPower, "player", Enum.PowerType.ComboPoints)
+    if ok then n = Safe(v) end
+  end
+  return n or 0
+end
+
+-- Dina debuffs på en enhet: { icon, dur, exp, count }
+local function MyDebuffs(unit)
+  local out = {}
+  for i = 1, 40 do
+    local icon, dur, exp, count
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+      local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL|PLAYER")
+      if not ok or not a then break end
+      icon, dur, exp, count = Safe(a.icon), Safe(a.duration), Safe(a.expirationTime), Safe(a.applications)
+    elseif UnitDebuff then
+      local ok, name, ic, cnt, _, du, ex = pcall(UnitDebuff, unit, i, "PLAYER")
+      if not ok or name == nil then break end
+      icon, dur, exp, count = Safe(ic), Safe(du), Safe(ex), Safe(cnt)
+    else
+      break
+    end
+    if icon then out[#out + 1] = { icon = icon, dur = dur, exp = exp, count = count } end
+    if #out >= PLATE_MAX_ICONS then break end
+  end
+  return out
+end
+
+local function PlateFrame(plate)
+  local f = plateFrames[plate]
+  if f then return f end
+  f = CreateFrame("Frame", nil, plate)
+  f:SetSize(PLATE_MAX_ICONS * (PLATE_ICON + 2), PLATE_ICON + 16)
+  f:SetPoint("BOTTOM", plate, "TOP", 0, -2)
+  f:SetFrameStrata("HIGH")
+  f.combo, f.icons = {}, {}
+  for i = 1, COMBO_MAX do
+    local t = f:CreateTexture(nil, "OVERLAY")
+    t:SetSize(11, 11)
+    t:SetPoint("BOTTOM", f, "BOTTOM", (i - (COMBO_MAX + 1) / 2) * 13, 0)
+    f.combo[i] = t
+  end
+  for i = 1, PLATE_MAX_ICONS do
+    local b = CreateFrame("Frame", nil, f)
+    b:SetSize(PLATE_ICON, PLATE_ICON)
+    b.tex = b:CreateTexture(nil, "ARTWORK")
+    b.tex:SetAllPoints()
+    b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.border = b:CreateTexture(nil, "BACKGROUND")
+    b.border:SetPoint("TOPLEFT", -1, 1)
+    b.border:SetPoint("BOTTOMRIGHT", 1, -1)
+    b.border:SetColorTexture(0, 0, 0, 0.9)
+    b.time = b:CreateFontString(nil, "OVERLAY")
+    b.time:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    b.time:SetPoint("CENTER", b, "BOTTOM", 0, 1)
+    b.count = b:CreateFontString(nil, "OVERLAY")
+    b.count:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    b.count:SetPoint("TOPRIGHT", b, "TOPRIGHT", 2, 2)
+    b.count:SetTextColor(1, 0.85, 0.2)
+    f.icons[i] = b
+  end
+  plateFrames[plate] = f
+  return f
+end
+
+local function UpdatePlate(unit, plate, combo)
+  local f = PlateFrame(plate)
+  local isTarget = UnitIsUnit(unit, "target")
+  local showCombo = combo and isTarget
+  -- kombopoäng: 5 prickar, röda = du har dem
+  for i = 1, COMBO_MAX do
+    local t = f.combo[i]
+    if showCombo then
+      t:SetTexture(i <= combo and "Interface\\COMMON\\Indicator-Red" or "Interface\\COMMON\\Indicator-Gray")
+      t:SetAlpha(i <= combo and 1 or 0.45)
+      t:Show()
+    else
+      t:Hide()
+    end
+  end
+  -- dina debuffs, ovanför prickarna
+  local list = MyDebuffs(unit)
+  local y = showCombo and 13 or 0
+  local w = #list * (PLATE_ICON + 2) - 2
+  local now = GetTime()
+  for i = 1, PLATE_MAX_ICONS do
+    local b, d = f.icons[i], list[i]
+    if d then
+      b:ClearAllPoints()
+      b:SetPoint("BOTTOMLEFT", f, "BOTTOM", -w / 2 + (i - 1) * (PLATE_ICON + 2), y)
+      b.tex:SetTexture(d.icon)
+      local left = d.exp and d.exp > 0 and (d.exp - now) or nil
+      if left and left > 0 then
+        b.time:SetText(left >= 60 and string.format("%dm", math.ceil(left / 60)) or string.format("%d", math.ceil(left)))
+        if left <= 3 then b.time:SetTextColor(1, 0.3, 0.3) else b.time:SetTextColor(1, 1, 1) end
+      else
+        b.time:SetText("")
+      end
+      b.count:SetText(d.count and d.count > 1 and d.count or "")
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+  f:SetShown(showCombo or #list > 0)
+end
+
+function FL.UpdatePlates()
+  if not db then return end
+  local seen = {}
+  if db.plates ~= false and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+    local combo = UsesCombo() and ComboPoints() or nil
+    for i = 1, 40 do
+      local unit = "nameplate" .. i
+      if UnitExists(unit) and UnitCanAttack("player", unit) then
+        local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+        if ok and plate and not (plate.IsForbidden and plate:IsForbidden()) then
+          UpdatePlate(unit, plate, combo)
+          seen[plate] = true
+        end
+      end
+    end
+  end
+  for plate, f in pairs(plateFrames) do
+    if not seen[plate] then f:Hide() end
+  end
+end
+
+------------------------------------------------------------------------
 -- Händelser
 ------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
@@ -3769,6 +3923,7 @@ ev:SetScript("OnEvent", function(self, event, ...)
     -- Spellrådgivaren: räkna om 4 gånger/s, läs om tooltips när spells/gear/nivå ändras
     C_Timer.NewTicker(0.25, UpdateAdvisor)
     C_Timer.NewTicker(0.1, function() FL.UpdateBuffBars() end)   -- buff-timrar
+    C_Timer.NewTicker(0.15, function() FL.UpdatePlates() end)    -- kombopoäng + debuffs över fienderna
     self:RegisterEvent("SPELLS_CHANGED")
     self:RegisterEvent("CHARACTER_POINTS_CHANGED")   -- ny talangpoäng
     -- fiendernas casts (target + nameplates) – lär oss vad varje mobtyp gör
