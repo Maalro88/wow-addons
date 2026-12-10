@@ -38,6 +38,7 @@ local PAGES = {
       C("/dl reset ja") .. " – radera ALL DropLog-data" ..
       "\n\n" .. Y .. "Chatthistorik|r\n" ..
       "Allt du skriver i chatten sparas, även efter /reload och utloggning. " .. C("Pil upp/ner") .. " i chattrutan bläddrar bland det du skrivit.\n" ..
+      C("/rl") .. " – ladda om (samma som /reload)\n" ..
       C("/chatthistorik") .. " – antal sparade rader · " .. C("/chatthistorik rensa") .. " · " .. C("av") .. " · " .. C("på")
   end },
   { title = "Farm-session", text = function()

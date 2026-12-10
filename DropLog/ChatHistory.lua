@@ -76,3 +76,7 @@ SlashCmdList.DROPLOGCHAT = function(msg)
       "|cffffffff/chatthistorik rensa|r · |cffffffffav|r · |cffffffffpå|r", #DB()))
   end
 end
+
+-- /rl = /reload (/r är spelets "svara på whisper", så den rörs inte)
+SLASH_DROPLOGRELOAD1 = "/rl"
+SlashCmdList.DROPLOGRELOAD = function() ReloadUI() end
