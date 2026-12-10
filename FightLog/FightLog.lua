@@ -4443,7 +4443,7 @@ function FL.UpdatePlates()
     for i = 1, 40 do
       local unit = "nameplate" .. i
       local foe = UnitExists(unit) and UnitCanAttack("player", unit)
-      local friendP = UnitExists(unit) and not foe and UnitIsPlayer(unit) and UnitIsFriend("player", unit)
+      local friendP = UnitExists(unit) and not foe and UnitIsPlayer(unit)
       if foe or (friendP and styled) then
         local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         if ok and plate and not (plate.IsForbidden and plate:IsForbidden()) then
@@ -4512,7 +4512,7 @@ end
 
 -- Fiender: porträtt till höger och rött underlägg (gult för neutrala).
 -- Vänliga spelare: porträtt till vänster och blått underlägg.
-local PTINT = { red = { 0.55, 0.06, 0.05, 0.6 }, blue = { 0.08, 0.22, 0.6, 0.6 }, amber = { 0.5, 0.38, 0.05, 0.55 } }
+local PTINT = { red = { 0.55, 0.06, 0.05, 0.6 }, dark = { 0.05, 0.06, 0.1, 0.7 }, amber = { 0.5, 0.38, 0.05, 0.55 } }
 local function PlateLayout(f, mirror, tint)
   if f.mirror == mirror and f.tint == tint then return end
   f.mirror, f.tint = mirror, tint
@@ -4544,11 +4544,12 @@ function FL.StylePlate(unit, plate)
   if plate.UnitFrame and plate.UnitFrame.SetAlpha then plate.UnitFrame:SetAlpha(0) end
   plate.flStyled = true
   local re = Safe(UnitReaction(unit, "player")) or 2
-  local foe = UnitCanAttack("player", unit)
+  local opp = FL.IsOpponentPlayer and FL.IsOpponentPlayer(unit)
+  local foe = UnitCanAttack("player", unit) or opp
   local r, g, b = 1, 0.25, 0.2
-  if not foe then r, g, b = 0.45, 0.7, 1
-  elseif re == 4 then r, g, b = 1, 0.85, 0.2 end
-  PlateLayout(f, foe and true or false, not foe and "blue" or (re == 4 and "amber" or "red"))
+  if not foe then r, g, b = 1, 1, 1
+  elseif re == 4 and not opp then r, g, b = 1, 0.85, 0.2 end
+  PlateLayout(f, foe and true or false, not foe and "dark" or ((re == 4 and not opp) and "amber" or "red"))
   -- spelare: ringen i klassfärg
   local ringR, ringG, ringB = r, g, b
   if UnitIsPlayer(unit) then
@@ -4563,8 +4564,8 @@ function FL.StylePlate(unit, plate)
   local cl = Safe(UnitClassification and UnitClassification(unit))
   local tag = (cl == "elite" or cl == "worldboss" or cl == "rareelite") and " |cffffd100+|r" or ""
   f.level:SetText(lvl and lvl > 0 and ("|cffaaaaaa" .. lvl .. "|r" .. tag) or "|cffff4444??|r")
-  if foe then f.hp:SetStatusBarColor(1, re == 4 and 0.75 or 0.38, re == 4 and 0.2 or 0.15)
-  else f.hp:SetStatusBarColor(0.3, 0.85, 0.4) end
+  if foe then f.hp:SetStatusBarColor(1, (re == 4 and not opp) and 0.75 or 0.38, (re == 4 and not opp) and 0.2 or 0.15)
+  else f.hp:SetStatusBarColor(1, 0.38, 0.15) end
   f.hp:SetMinMaxValues(0, UnitHealthMax(unit))
   f.hp:SetValue(UnitHealth(unit))
   local guid = Safe(UnitGUID(unit))
@@ -5336,6 +5337,14 @@ local function Circle(r, tex, size)
   end
 end
 
+-- Spelare från andra fraktionen (Horde när du är Alliance) = motståndare,
+-- även om de inte är PvP-flaggade och inte går att attackera just nu
+function FL.IsOpponentPlayer(u)
+  if not UnitIsPlayer(u) then return false end
+  local mine, theirs = UnitFactionGroup("player"), UnitFactionGroup(u)
+  return mine and theirs and mine ~= theirs and true or false
+end
+
 -- Underlägg: mörkt (du/party), rött (fiende), blått (vänlig spelare), gult (neutral)
 local TINT = {
   dark  = { 0.05, 0.06, 0.1, 0.75 },
@@ -5474,7 +5483,8 @@ local function PaintRow(r)
   -- (höger) med rött för fiender och gult för neutrala
   if u == "target" then
     if UnitIsUnit(u, "player") then RowLayout(r, false, "dark")
-    elseif UnitIsPlayer(u) and UnitIsFriend("player", u) then RowLayout(r, false, "blue")
+    elseif FL.IsOpponentPlayer(u) then RowLayout(r, true, "red")
+    elseif UnitIsPlayer(u) then RowLayout(r, false, "dark")      -- egen fraktion: som din spelarram
     elseif UnitCanAttack("player", u) then
       RowLayout(r, true, (Safe(UnitReaction(u, "player")) or 2) == 4 and "amber" or "red")
     else RowLayout(r, true, "dark") end
