@@ -45,7 +45,12 @@ local function Setup()
       -- spara allt nytt du skickar
       hooksecurefunc(eb, "AddHistoryLine", function(_, text) Remember(text) end)
       -- pil upp/ner bläddrar direkt (utan Alt)
-      if eb.SetAltArrowKeyMode then eb:SetAltArrowKeyMode(false) end
+      -- (spelet kan slå på Alt-läget igen, så det stängs av varje gång chattrutan öppnas)
+      if eb.SetAltArrowKeyMode then
+        eb:SetAltArrowKeyMode(false)
+        eb:HookScript("OnShow", function(self) self:SetAltArrowKeyMode(false) end)
+        eb:HookScript("OnEditFocusGained", function(self) self:SetAltArrowKeyMode(false) end)
+      end
     end
   end
 end
