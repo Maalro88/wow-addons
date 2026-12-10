@@ -4442,10 +4442,12 @@ function FL.UpdatePlates()
     local combo = UsesCombo() and ComboPoints() or nil
     for i = 1, 40 do
       local unit = "nameplate" .. i
-      if UnitExists(unit) and UnitCanAttack("player", unit) then
+      local foe = UnitExists(unit) and UnitCanAttack("player", unit)
+      local friendP = UnitExists(unit) and not foe and UnitIsPlayer(unit) and UnitIsFriend("player", unit)
+      if foe or (friendP and styled) then
         local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         if ok and plate and not (plate.IsForbidden and plate:IsForbidden()) then
-          if db.plates ~= false then UpdatePlate(unit, plate, combo) end
+          if foe and db.plates ~= false then UpdatePlate(unit, plate, combo) end
           if styled then FL.StylePlate(unit, plate) end
           seen[plate] = true
         end
@@ -4486,31 +4488,20 @@ local function StyleFrame(plate)
   f:SetSize(170, 34)
   f:SetPoint("CENTER", plate, "CENTER", 0, 0)
   f:SetFrameStrata("MEDIUM")
-  local bg = f:CreateTexture(nil, "BACKGROUND")
-  bg:SetPoint("TOPLEFT", 14, -4)
-  bg:SetPoint("BOTTOMRIGHT", 0, 4)
-  bg:SetColorTexture(1, 1, 1, 1)
-  if bg.SetGradient and CreateColor then
-    bg:SetGradient("HORIZONTAL", CreateColor(0.05, 0.06, 0.1, 0.7), CreateColor(0.05, 0.06, 0.1, 0))
-  else
-    bg:SetVertexColor(0.05, 0.06, 0.1, 0.4)
-  end
+  f.bg = f:CreateTexture(nil, "BACKGROUND")
+  f.bg:SetColorTexture(1, 1, 1, 1)
   f.ring = f:CreateTexture(nil, "ARTWORK", nil, 1)
   Round(f, f.ring, 30)
-  f.ring:SetPoint("LEFT", 0, 0)
   f.ring:SetColorTexture(1, 1, 1, 1)
   f.portrait = f:CreateTexture(nil, "ARTWORK", nil, 2)
   Round(f, f.portrait, 26)
   f.portrait:SetPoint("CENTER", f.ring, "CENTER")
   f.name = f:CreateFontString(nil, "OVERLAY")
   f.name:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
-  f.name:SetPoint("BOTTOMLEFT", f.ring, "RIGHT", 6, 1)
   f.level = f:CreateFontString(nil, "OVERLAY")
   f.level:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
-  f.level:SetPoint("LEFT", f.name, "RIGHT", 5, 0)
   f.hp = CreateFrame("StatusBar", nil, f)
   f.hp:SetSize(128, 6)
-  f.hp:SetPoint("TOPLEFT", f.ring, "RIGHT", 6, -2)
   f.hp:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
   local hbg = f.hp:CreateTexture(nil, "BACKGROUND")
   hbg:SetAllPoints()
@@ -4519,21 +4510,61 @@ local function StyleFrame(plate)
   return f
 end
 
+-- Fiender: porträtt till höger och rött underlägg (gult för neutrala).
+-- Vänliga spelare: porträtt till vänster och blått underlägg.
+local PTINT = { red = { 0.55, 0.06, 0.05, 0.6 }, blue = { 0.08, 0.22, 0.6, 0.6 }, amber = { 0.5, 0.38, 0.05, 0.55 } }
+local function PlateLayout(f, mirror, tint)
+  if f.mirror == mirror and f.tint == tint then return end
+  f.mirror, f.tint = mirror, tint
+  local side, opp = mirror and "RIGHT" or "LEFT", mirror and "LEFT" or "RIGHT"
+  local sx = mirror and -1 or 1
+  local c = PTINT[tint] or PTINT.red
+  f.bg:ClearAllPoints()
+  f.bg:SetPoint("TOP" .. side, 14 * sx, -4)
+  f.bg:SetPoint("BOTTOM" .. opp, 0, 4)
+  if f.bg.SetGradient and CreateColor then
+    local a, b = CreateColor(c[1], c[2], c[3], c[4]), CreateColor(c[1], c[2], c[3], 0)
+    if mirror then f.bg:SetGradient("HORIZONTAL", b, a) else f.bg:SetGradient("HORIZONTAL", a, b) end
+  else
+    f.bg:SetVertexColor(c[1], c[2], c[3], c[4] * 0.6)
+  end
+  f.ring:ClearAllPoints()
+  f.ring:SetPoint(side, 0, 0)
+  f.name:ClearAllPoints()
+  f.name:SetPoint("BOTTOM" .. side, f.ring, opp, 6 * sx, 1)
+  f.level:ClearAllPoints()
+  f.level:SetPoint(side == "LEFT" and "LEFT" or "RIGHT", f.name, opp, 5 * sx, 0)
+  f.hp:ClearAllPoints()
+  f.hp:SetPoint("TOP" .. side, f.ring, opp, 6 * sx, -2)
+  if f.hp.SetReverseFill then f.hp:SetReverseFill(mirror) end
+end
+
 function FL.StylePlate(unit, plate)
   local f = StyleFrame(plate)
   if plate.UnitFrame and plate.UnitFrame.SetAlpha then plate.UnitFrame:SetAlpha(0) end
   plate.flStyled = true
   local re = Safe(UnitReaction(unit, "player")) or 2
+  local foe = UnitCanAttack("player", unit)
   local r, g, b = 1, 0.25, 0.2
-  if re == 4 then r, g, b = 1, 0.85, 0.2 end
-  f.ring:SetVertexColor(r, g, b)
+  if not foe then r, g, b = 0.45, 0.7, 1
+  elseif re == 4 then r, g, b = 1, 0.85, 0.2 end
+  PlateLayout(f, foe and true or false, not foe and "blue" or (re == 4 and "amber" or "red"))
+  -- spelare: ringen i klassfärg
+  local ringR, ringG, ringB = r, g, b
+  if UnitIsPlayer(unit) then
+    local _, class = UnitClass(unit)
+    local cc = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if cc then ringR, ringG, ringB = cc.r, cc.g, cc.b end
+  end
+  f.ring:SetVertexColor(ringR, ringG, ringB)
   f.name:SetText(Safe(UnitName(unit)) or "")
   f.name:SetTextColor(r, g, b)
   local lvl = Safe(UnitLevel(unit))
   local cl = Safe(UnitClassification and UnitClassification(unit))
   local tag = (cl == "elite" or cl == "worldboss" or cl == "rareelite") and " |cffffd100+|r" or ""
   f.level:SetText(lvl and lvl > 0 and ("|cffaaaaaa" .. lvl .. "|r" .. tag) or "|cffff4444??|r")
-  f.hp:SetStatusBarColor(re == 4 and 1 or 1, re == 4 and 0.75 or 0.38, re == 4 and 0.2 or 0.15)
+  if foe then f.hp:SetStatusBarColor(1, re == 4 and 0.75 or 0.38, re == 4 and 0.2 or 0.15)
+  else f.hp:SetStatusBarColor(0.3, 0.85, 0.4) end
   f.hp:SetMinMaxValues(0, UnitHealthMax(unit))
   f.hp:SetValue(UnitHealth(unit))
   local guid = Safe(UnitGUID(unit))
@@ -5305,6 +5336,46 @@ local function Circle(r, tex, size)
   end
 end
 
+-- Underlägg: mörkt (du/party), rött (fiende), blått (vänlig spelare), gult (neutral)
+local TINT = {
+  dark  = { 0.05, 0.06, 0.1, 0.75 },
+  red   = { 0.55, 0.06, 0.05, 0.6 },
+  blue  = { 0.08, 0.22, 0.6, 0.6 },
+  amber = { 0.5, 0.38, 0.05, 0.55 },
+}
+-- mirror = porträttet till höger (motståndare), annars till vänster (du, vänner)
+local function RowLayout(r, mirror, tint)
+  if r.mirror == mirror and r.tint == tint then return end
+  r.mirror, r.tint = mirror, tint
+  local P, small = r.P, r.small
+  local side, opp = mirror and "RIGHT" or "LEFT", mirror and "LEFT" or "RIGHT"
+  local sx = mirror and -1 or 1
+  local c = TINT[tint] or TINT.dark
+  if r.bg.SetGradient and CreateColor then
+    local a, b = CreateColor(c[1], c[2], c[3], c[4]), CreateColor(c[1], c[2], c[3], 0)
+    if mirror then r.bg:SetGradient("HORIZONTAL", b, a) else r.bg:SetGradient("HORIZONTAL", a, b) end
+  else
+    r.bg:SetVertexColor(c[1], c[2], c[3], c[4] * 0.6)
+  end
+  r.ring:ClearAllPoints()
+  r.ring:SetPoint(side, 6 * sx, 0)
+  r.gem:ClearAllPoints()
+  r.gem:SetPoint("CENTER", r.ring, "BOTTOM" .. side, 4 * sx, 6)
+  local x = 6 + P + 10
+  r.name:ClearAllPoints()
+  r.name:SetPoint("TOP" .. side, x * sx, -3)
+  r.level:ClearAllPoints()
+  r.level:SetPoint(opp == "RIGHT" and "LEFT" or "RIGHT", r.name, opp, 6 * sx, 0)
+  r.pw:ClearAllPoints()
+  r.pw:SetPoint("TOP" .. side, x * sx, -(small and 16 or 21))
+  r.hp:ClearAllPoints()
+  r.hp:SetPoint("TOP" .. side, r.pw, "BOTTOM" .. side, 0, -1)
+  -- spegelvänd: barerna töms mot porträttet (från vänster)
+  if r.hp.SetReverseFill then r.hp:SetReverseFill(mirror) r.pw:SetReverseFill(mirror) end
+  r.text:ClearAllPoints()
+  r.text:SetPoint("TOP" .. side, r.hp, "BOTTOM" .. side, 2 * sx, -1)
+end
+
 local function UnitRow(parent, unit, small)
   local k = small and 0.72 or 1
   local P, BW = math.floor(44 * k), math.floor(170 * k)
@@ -5334,15 +5405,10 @@ local function UnitRow(parent, unit, small)
     if button == "RightButton" and IsShiftKeyDown() then FL.OpenSettingsAt("Spelarram") end
   end)
 
-  -- mörk bakgrund som bleknar åt höger
-  local bg = r:CreateTexture(nil, "BACKGROUND", nil, -2)
-  bg:SetAllPoints()
-  bg:SetColorTexture(1, 1, 1, 1)
-  if bg.SetGradient and CreateColor then
-    bg:SetGradient("HORIZONTAL", CreateColor(0.05, 0.06, 0.1, 0.75), CreateColor(0.05, 0.06, 0.1, 0))
-  else
-    bg:SetVertexColor(0.05, 0.06, 0.1, 0.45)
-  end
+  -- bakgrund som bleknar bort från porträttet (färgen sätts i RowLayout)
+  r.bg = r:CreateTexture(nil, "BACKGROUND", nil, -2)
+  r.bg:SetAllPoints()
+  r.bg:SetColorTexture(1, 1, 1, 1)
   r.sel = r:CreateTexture(nil, "BACKGROUND", nil, -1)
   r.sel:SetAllPoints()
   r.sel:SetColorTexture(1, 0.82, 0.2, 0.16)     -- markerad = din target
@@ -5354,7 +5420,6 @@ local function UnitRow(parent, unit, small)
   -- porträtt med ring
   r.ring = r:CreateTexture(nil, "ARTWORK", nil, 1)
   Circle(r, r.ring, P + 4)
-  r.ring:SetPoint("LEFT", 6, 0)
   r.ring:SetColorTexture(1, 1, 1, 1)
   r.portrait = r:CreateTexture(nil, "ARTWORK", nil, 2)
   Circle(r, r.portrait, P)
@@ -5365,7 +5430,6 @@ local function UnitRow(parent, unit, small)
   r.gem = r:CreateTexture(nil, "OVERLAY", nil, 1)
   r.gem:SetColorTexture(0.08, 0.09, 0.14, 1)
   r.gem:SetSize(D, D)
-  r.gem:SetPoint("CENTER", r.ring, "BOTTOMLEFT", 4, 6)
   r.gem:SetRotation(math.rad(45))
   r.gemEdge = r:CreateTexture(nil, "OVERLAY", nil, 0)
   r.gemEdge:SetColorTexture(1, 1, 1, 1)
@@ -5377,21 +5441,17 @@ local function UnitRow(parent, unit, small)
   r.classIcon:SetPoint("CENTER", r.gem, "CENTER")
 
   -- namn, barer, siffror
-  local x = 6 + P + 10
   r.name = r:CreateFontString(nil, "OVERLAY")
   r.name:SetFont(STANDARD_TEXT_FONT, small and 10 or 13, "OUTLINE")
-  r.name:SetPoint("TOPLEFT", x, -3)
   r.level = r:CreateFontString(nil, "OVERLAY")
   r.level:SetFont(STANDARD_TEXT_FONT, small and 8 or 10, "OUTLINE")
-  r.level:SetPoint("LEFT", r.name, "RIGHT", 6, 0)
   r.pw = Bar(r, BW, small and 3 or 4, POWER_COLOR[0])
-  r.pw:SetPoint("TOPLEFT", x, -(small and 16 or 21))
   r.hp = Bar(r, BW, small and 7 or 10, HP_COLOR)
-  r.hp:SetPoint("TOPLEFT", r.pw, "BOTTOMLEFT", 0, -1)
   r.text = r:CreateFontString(nil, "OVERLAY")
   r.text:SetFont(STANDARD_TEXT_FONT, small and 8 or 9, "OUTLINE")
   r.text:SetTextColor(0.8, 0.8, 0.85)
-  r.text:SetPoint("TOPLEFT", r.hp, "BOTTOMLEFT", 2, -1)
+  r.P, r.small = P, small
+  RowLayout(r, false, "dark")
   return r
 end
 
@@ -5410,6 +5470,15 @@ local function PaintRow(r)
   local _, class = UnitClass(u)
   local cc = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
   r.name:SetText(name)
+  -- target-ramen: vänliga spelare som du (vänster, blått), annars motståndarsida
+  -- (höger) med rött för fiender och gult för neutrala
+  if u == "target" then
+    if UnitIsUnit(u, "player") then RowLayout(r, false, "dark")
+    elseif UnitIsPlayer(u) and UnitIsFriend("player", u) then RowLayout(r, false, "blue")
+    elseif UnitCanAttack("player", u) then
+      RowLayout(r, true, (Safe(UnitReaction(u, "player")) or 2) == 4 and "amber" or "red")
+    else RowLayout(r, true, "dark") end
+  end
   -- spelare: ring i klassfärg. NPC/mobs: röd = fiende, gul = neutral, grön = vän
   local isPlayer = UnitIsPlayer(u)
   local rr, rg, rb = 0.6, 0.6, 0.65
