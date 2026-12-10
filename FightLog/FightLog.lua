@@ -4443,7 +4443,8 @@ function FL.UpdatePlates()
     for i = 1, 40 do
       local unit = "nameplate" .. i
       local foe = UnitExists(unit) and UnitCanAttack("player", unit)
-      local friendP = UnitExists(unit) and not foe and UnitIsPlayer(unit)
+      -- vänliga spelare och deras pets (inte vanliga NPC:er)
+      local friendP = UnitExists(unit) and not foe and (UnitIsPlayer(unit) or UnitPlayerControlled(unit))
       if foe or (friendP and styled) then
         local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         if ok and plate and not (plate.IsForbidden and plate:IsForbidden()) then
@@ -4558,7 +4559,11 @@ function FL.StylePlate(unit, plate)
     if cc then ringR, ringG, ringB = cc.r, cc.g, cc.b end
   end
   f.ring:SetVertexColor(ringR, ringG, ringB)
-  f.name:SetText(Safe(UnitName(unit)) or "")
+  -- hela namnet (Forever har namn med mellanslag, t.ex. "Sir Rathma")
+  local nm = Safe(UnitPVPName and UnitPVPName(unit))
+  if not nm or nm == "" then nm = Safe(GetUnitName and GetUnitName(unit, true)) end
+  if not nm or nm == "" then nm = Safe(UnitName(unit)) or "" end
+  f.name:SetText(nm)
   f.name:SetTextColor(r, g, b)
   local lvl = Safe(UnitLevel(unit))
   local cl = Safe(UnitClassification and UnitClassification(unit))
@@ -5484,7 +5489,7 @@ local function PaintRow(r)
   if u == "target" then
     if UnitIsUnit(u, "player") then RowLayout(r, false, "dark")
     elseif FL.IsOpponentPlayer(u) then RowLayout(r, true, "red")
-    elseif UnitIsPlayer(u) then RowLayout(r, false, "dark")      -- egen fraktion: som din spelarram
+    elseif UnitIsPlayer(u) or UnitIsFriend("player", u) then RowLayout(r, false, "dark")   -- egen fraktion, pets, vänner: som din spelarram
     elseif UnitCanAttack("player", u) then
       RowLayout(r, true, (Safe(UnitReaction(u, "player")) or 2) == 4 and "amber" or "red")
     else RowLayout(r, true, "dark") end
