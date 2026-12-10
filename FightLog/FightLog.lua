@@ -1974,6 +1974,7 @@ local function CreateBuffBars()
   else
     f:SetPoint("BOTTOMRIGHT", UIParent, "CENTER", -60, -120)   -- till vänster om kö-rutan
   end
+  FL.HookSettingsClick(f, "Under striden")
   f.unlockBg = f:CreateTexture(nil, "BACKGROUND")
   f.unlockBg:SetAllPoints()
   f.unlockBg:SetColorTexture(1, 0.55, 0.2, 0.35)
@@ -2339,6 +2340,11 @@ local function CreateQueueFrame()
   else
     f:SetPoint("TOPLEFT", UIParent, "CENTER", 60, -40)   -- strax höger om och under karaktären
   end
+  FL.HookSettingsClick(f, "Kö-rutan")
+  f:HookScript("OnUpdate", function(self)
+    local want = self.unlocked or IsShiftKeyDown() or false
+    if want ~= self.mouseOn then self:EnableMouse(want) self.mouseOn = want end
+  end)
   f.unlockBg = f:CreateTexture(nil, "BACKGROUND")
   f.unlockBg:SetAllPoints()
   f.unlockBg:SetColorTexture(1, 0.53, 0.27, 0.25)
@@ -2890,6 +2896,7 @@ end
 
 function UI.CardStart(title, accent)
   UI.cardTop = UI.y
+  if title then UI.cardY = UI.cardY or {} UI.cardY[title] = UI.y end
   UI.cardAccent = accent or ACCENT
   UI.y = UI.y + 10
   if title then
@@ -3744,7 +3751,7 @@ local function RenderSettings()
     FL.Refresh()
   end, 140)
   UI.Button("compassReset", "Återställ placering", function() FL.ResetCompass() end, 160, 164, true)
-  UI.Small("Flytta baren: håll Shift och dra den dit du vill (utanför strid). Ett rutnät visas medan du drar, och nära mittlinjen fastnar den exakt i mitten.")
+  UI.Small("Flytta baren: håll Shift och dra den dit du vill (utanför strid). Ett rutnät visas medan du drar, och nära mittlinjen fastnar den exakt i mitten. Shift+högerklick på kompassbaren, kö-rutan eller buff-barerna öppnar deras inställningar här.")
   UI.Small("Hamnar markören för långt ut eller för nära mitten jämfört med var mobben står på skärmen? Klicka för att justera synfältet (70–110°).")
   UI.CardEnd()
 
@@ -3959,6 +3966,29 @@ function FL.Refresh()
   sc:UpdateScrollChildRect()
   if sc:GetVerticalScroll() > sc:GetVerticalScrollRange() then sc:SetVerticalScroll(sc:GetVerticalScrollRange()) end
   UpdateThumb(f)
+end
+
+-- Shift+högerklick på en del (kompassbar, kö-ruta, buff-barer) öppnar
+-- Inställningar och scrollar till just den delens ruta.
+function FL.OpenSettingsAt(cardTitle)
+  FL.frame = FL.frame or CreateWindow()
+  db.tab = #TABS
+  FL.frame:Show()
+  FL.frame.scroll:SetVerticalScroll(0)
+  FL.Refresh()
+  local y = UI.cardY and UI.cardY[cardTitle]
+  if y then
+    local sc = FL.frame.scroll
+    sc:UpdateScrollChildRect()
+    sc:SetVerticalScroll(math.min(sc:GetVerticalScrollRange(), math.max(0, y - 6)))
+    UpdateThumb(FL.frame)
+  end
+end
+
+function FL.HookSettingsClick(f, cardTitle)
+  f:HookScript("OnMouseUp", function(_, button)
+    if button == "RightButton" and IsShiftKeyDown() then FL.OpenSettingsAt(cardTitle) end
+  end)
 end
 
 function FL.Toggle()
@@ -4273,6 +4303,7 @@ local function CreateCompass()
       self.mouseOn = want
     end
   end)
+  FL.HookSettingsClick(f, "Kompassbar (uppe i mitten)")
   if db.compassX then
     f:ClearAllPoints()
     f:SetPoint("TOP", UIParent, "TOP", db.compassX, -(db.compassY or 70))
