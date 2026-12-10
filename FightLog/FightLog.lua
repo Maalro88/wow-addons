@@ -3715,49 +3715,7 @@ FL.CARD_CAT = {
   ["Tab-target"] = "target", ["Rotations-macro (en knapp)"] = "target",
   ["Data"] = "data",
 }
-
-local function CatChips()
-  local x, y = 2, UI.y
-  local cur = db.setCat or "strid"
-  for _, c in ipairs(SET_CATS) do
-    local key = "cat_" .. c.key
-    local b = UI.widgets[key]
-    if not b then
-      b = CreateFrame("Button", nil, UI.child)
-      b.bg = b:CreateTexture(nil, "BACKGROUND")
-      b.bg:SetAllPoints()
-      b.line = b:CreateTexture(nil, "ARTWORK")
-      b.line:SetPoint("BOTTOMLEFT", 4, 0)
-      b.line:SetPoint("BOTTOMRIGHT", -4, 0)
-      b.line:SetHeight(2)
-      b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-      b.text:SetPoint("CENTER", 0, 1)
-      local hl = b:CreateTexture(nil, "HIGHLIGHT")
-      hl:SetColorTexture(1, 1, 1, 0.07)
-      hl:SetAllPoints()
-      UI.widgets[key] = b
-    end
-    b.text:SetText(c.label)
-    local w = b.text:GetStringWidth() + 20
-    if x + w > W then x, y = 2, y + 28 end
-    b:SetSize(w, 24)
-    b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", x, -y)
-    local sel = c.key == cur
-    b.bg:SetColorTexture(1, 1, 1, sel and 0.10 or 0.035)
-    b.line:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 1)
-    b.line:SetShown(sel)
-    if sel then b.text:SetTextColor(1, 0.82, 0.5) else b.text:SetTextColor(0.8, 0.8, 0.85) end
-    b:SetScript("OnClick", function()
-      db.setCat = c.key
-      if FL.frame then FL.frame.scroll:SetVerticalScroll(0) end
-      FL.Refresh()
-    end)
-    b:Show()
-    x = x + w + 4
-  end
-  UI.y = y + 36
-end
+FL.SET_CATS = SET_CATS
 
 local function SettingsStrid()
   UI.CardStart("Rådgivare", GREEN)
@@ -4030,8 +3988,9 @@ local SET_RENDER = {
 }
 
 local function Render()
-  UI.Heading("Inställningar", "Välj ett område. Håll musen över en rad för hela förklaringen. Allt sparas direkt. Shift+högerklick på en del i spelet öppnar dess inställningar.")
-  CatChips()
+  local label = "Inställningar"
+  for _, c in ipairs(SET_CATS) do if c.key == (db.setCat or "strid") then label = c.label end end
+  UI.Heading(label, "Håll musen över en rad för hela förklaringen. Allt sparas direkt. Shift+högerklick på en del i spelet öppnar dess inställningar.")
   local r = SET_RENDER[db.setCat or "strid"] or SettingsStrid
   r()
 end
@@ -4058,9 +4017,27 @@ local function UpdateThumb(f)
   f.thumb:Show()
 end
 
+local SETTINGS_TAB = #TABS
 local function SetTab(f, i)
+  local inSettings = i == SETTINGS_TAB
+  -- huvudflikar: FightLog (statistik & tips) / Inställningar
+  for j, b in ipairs(f.main) do
+    local on = (j == 2) == inSettings
+    b.text:SetTextColor(on and 1 or 0.55, on and 0.82 or 0.55, on and 0.5 or 0.6)
+    b.line:SetShown(on)
+    b.bg:SetColorTexture(1, 1, 1, on and 0.06 or 0)
+  end
+  -- underflikar: sidorna i FightLog eller områdena i Inställningar
   for j, b in ipairs(f.tabs) do
+    b:SetShown(not inSettings)
     local on = (j == i)
+    b.text:SetTextColor(on and 1 or 0.6, on and 1 or 0.6, on and 1 or 0.65)
+    b.line:SetShown(on)
+  end
+  local cur = db.setCat or "strid"
+  for _, b in ipairs(f.catTabs) do
+    b:SetShown(inSettings)
+    local on = b.key == cur
     b.text:SetTextColor(on and 1 or 0.6, on and 1 or 0.6, on and 1 or 0.65)
     b.line:SetShown(on)
   end
@@ -4087,7 +4064,7 @@ end
 
 local function CreateWindow()
   local f = CreateFrame("Frame", "FightLogFrame", UIParent, "BackdropTemplate")
-  f:SetSize(W + 48, 540)
+  f:SetSize(W + 48, 572)
   f:SetPoint("CENTER")
   f:SetFrameStrata("HIGH")
   f:SetClampedToScreen(true)
@@ -4122,18 +4099,17 @@ local function CreateWindow()
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", 2, 2)
 
-  -- flikar
-  f.tabs = {}
-  local x = 14
-  for i, name in ipairs(TABS) do
+  local function TabButton(text, font, x, y, h, onClick)
     local b = CreateFrame("Button", nil, f)
-    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.bg = b:CreateTexture(nil, "BACKGROUND", nil, 2)
+    b.bg:SetAllPoints()
+    b.bg:SetColorTexture(1, 1, 1, 0)
+    b.text = b:CreateFontString(nil, "OVERLAY", font)
     b.text:SetPoint("CENTER", 0, 1)
-    b.text:SetText(name)
-    local w = b.text:GetStringWidth() + 22
-    b:SetSize(w, 26)
-    b:SetPoint("TOPLEFT", x, -42)
-    x = x + w + 2
+    b.text:SetText(text)
+    local w = b.text:GetStringWidth() + 24
+    b:SetSize(w, h)
+    b:SetPoint("TOPLEFT", x, y)
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetColorTexture(1, 1, 1, 0.06)
     hl:SetAllPoints()
@@ -4142,22 +4118,72 @@ local function CreateWindow()
     b.line:SetPoint("BOTTOMLEFT", 6, 0)
     b.line:SetPoint("BOTTOMRIGHT", -6, 0)
     b.line:SetHeight(2)
-    b:SetScript("OnClick", function()
+    b:SetScript("OnClick", onClick)
+    return b, w
+  end
+
+  -- huvudflikar: FightLog (alla sidor med statistik och tips) och Inställningar
+  f.main = {}
+  local mx = 14
+  local mainDefs = {
+    { "|TInterface\\Icons\\Ability_Warrior_OffensiveStance:16:16:0:0:64:64:5:59:5:59|t  FightLog", function()
+        if db.tab == SETTINGS_TAB then db.tab = db.lastPage or 1 end
+        f.scroll:SetVerticalScroll(0) FL.Refresh() end },
+    { "|TInterface\\Icons\\INV_Misc_Gear_01:16:16:0:0:64:64:5:59:5:59|t  Inställningar", function()
+        if db.tab ~= SETTINGS_TAB then db.lastPage = db.tab end
+        db.tab = SETTINGS_TAB
+        f.scroll:SetVerticalScroll(0) FL.Refresh() end },
+  }
+  for j, d in ipairs(mainDefs) do
+    local b, w = TabButton(d[1], "GameFontNormalLarge", mx, -42, 30, d[2])
+    f.main[j] = b
+    mx = mx + w + 6
+  end
+  local sep1 = f:CreateTexture(nil, "ARTWORK")
+  sep1:SetColorTexture(0.22, 0.22, 0.27, 1)
+  sep1:SetPoint("TOPLEFT", 1, -73)
+  sep1:SetPoint("TOPRIGHT", -1, -73)
+  sep1:SetHeight(1)
+  local subBg = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+  subBg:SetColorTexture(0.07, 0.07, 0.095, 1)
+  subBg:SetPoint("TOPLEFT", 1, -74)
+  subBg:SetPoint("TOPRIGHT", -1, -74)
+  subBg:SetHeight(28)
+
+  -- underflikar för FightLog-sidorna
+  f.tabs = {}
+  local x = 14
+  for i = 1, SETTINGS_TAB - 1 do
+    local b, w = TabButton(TABS[i], "GameFontNormal", x, -75, 26, function()
       db.tab = i
       f.scroll:SetVerticalScroll(0)
       FL.Refresh()
     end)
     f.tabs[i] = b
+    x = x + w + 2
+  end
+  -- underflikar för Inställningar (områdena)
+  f.catTabs = {}
+  x = 14
+  for _, c in ipairs(FL.SET_CATS or {}) do
+    local b, w = TabButton(c.label, "GameFontNormal", x, -75, 26, function()
+      db.setCat = c.key
+      f.scroll:SetVerticalScroll(0)
+      FL.Refresh()
+    end)
+    b.key = c.key
+    f.catTabs[#f.catTabs + 1] = b
+    x = x + w + 2
   end
   local sep = f:CreateTexture(nil, "ARTWORK")
   sep:SetColorTexture(0.22, 0.22, 0.27, 1)
-  sep:SetPoint("TOPLEFT", 1, -69)
-  sep:SetPoint("TOPRIGHT", -1, -69)
+  sep:SetPoint("TOPLEFT", 1, -102)
+  sep:SetPoint("TOPRIGHT", -1, -102)
   sep:SetHeight(1)
 
   -- innehåll (scrolla med mushjulet)
   local scroll = CreateFrame("ScrollFrame", nil, f)
-  scroll:SetPoint("TOPLEFT", 20, -82)
+  scroll:SetPoint("TOPLEFT", 20, -114)
   scroll:SetPoint("BOTTOMRIGHT", -28, 14)
   local child = CreateFrame("Frame", nil, scroll)
   child:SetSize(W, 10)
