@@ -35,7 +35,10 @@ local PAGES = {
       C("/dl vag <item>") .. " – kartnål där itemet droppat\n" ..
       C("/dl ruta") .. " / " .. C("/dl ruta av") .. " / " .. C("/dl ruta reset") .. " – target-rutan på, av, tillbaka till sin plats\n" ..
       C("/dl synk") .. " / " .. C("/dl synk av") .. " / " .. C("/dl synk glom") .. " – synk på, av, glöm andras data\n" ..
-      C("/dl reset ja") .. " – radera ALL DropLog-data"
+      C("/dl reset ja") .. " – radera ALL DropLog-data" ..
+      "\n\n" .. Y .. "Chatthistorik|r\n" ..
+      "Allt du skriver i chatten sparas, även efter /reload och utloggning. " .. C("Pil upp/ner") .. " i chattrutan bläddrar bland det du skrivit.\n" ..
+      C("/chatthistorik") .. " – antal sparade rader · " .. C("/chatthistorik rensa") .. " · " .. C("av") .. " · " .. C("på")
   end },
   { title = "Farm-session", text = function()
     return B .. "Farm-session|r\n\n" ..
