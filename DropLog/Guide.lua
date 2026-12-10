@@ -61,6 +61,7 @@ local PAGES = {
       C("/hud rotera") .. " – kartan vrids med dig / norr uppåt\n" ..
       C("/hud pil 11") .. " – hur långt under mitten pilen sitter\n" ..
       C("/hud områden") .. " – visa/dölj de blå quest-områdena\n" ..
+      C("/hud inne") .. " – av/på: pinnar i en byggnad blir grå när du står utanför, gul-grå om du är inne och pinnen ute\n" ..
       C("/hud knapp") .. " – flytta tillbaka knappen till minikartan\n\n" ..
       GR .. "Annan tangent: Esc » Key Bindings » AddOns » KartHUD|r"
   end },

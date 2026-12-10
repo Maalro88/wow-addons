@@ -176,6 +176,7 @@ end
 local function Disable()
   if not active or not saved then return end
   if pinTicker then pinTicker:Cancel() pinTicker = nil end
+  if HUD.ResetPinLook then HUD.ResetPinLook() end
   for _, child in ipairs(saved.moved) do child:SetParent(Minimap) end
   if pinLayer then pinLayer:Hide() end
   Minimap:SetParent(saved.parent)
@@ -323,6 +324,13 @@ SlashCmdList.KARTHUD = function(msg)
     c.areas = not c.areas
     Print(c.areas and "Quest-områdena (blå kant/ring) visas i HUD:en." or "Quest-områdena döljs i HUD:en – bara pinnar.")
     Reapply()
+  elseif cmd == "inne" or cmd == "inomhus" then
+    c.indoorShade = c.indoorShade == false
+    if c.indoorShade == false and HUD.ResetPinLook then HUD.ResetPinLook() end
+    local n = 0
+    for _ in pairs(DropLogDB.indoor or {}) do n = n + 1 end
+    Print((c.indoorShade ~= false and "Pinnar i byggnader tonas grått när du står utanför." or "Pinnarna visas alltid som vanligt.")
+      .. string.format(" (%d platser inlärda)", n))
   elseif cmd == "test" then
     -- Testa varifrån något kommer: växla pinnlagret och terrängen var för sig
     if not active then Print("Öppna HUD:en först (Shift+N).") return end
@@ -369,11 +377,130 @@ SlashCmdList.KARTHUD = function(msg)
     Print("/hud rotera – kartan vrids med dig / norr uppåt")
     Print("/hud pil 11 – hur långt under mitten pilen sitter (% av skärmhöjden), så den hamnar vid fötterna")
     Print("/hud områden – visa/dölj de blå quest-områdena i HUD:en (dolda som standard)")
+    Print("/hud inne – av/på: pinnar i byggnader blir grå när du står utanför (lär sig var byggnaderna är när du går in)")
     Print("/hud knapp – flytta tillbaka knappen till minikartan")
     Print("Tangent: Esc » Key Bindings » AddOns » KartHUD")
   else
     HUD.Toggle()
   end
+end
+
+------------------------------------------------------------------------
+-- Inne/ute: pinnar i en byggnad tonas när du står utanför.
+-- Spelet säger inte om en pinne ligger inomhus, men det säger om DU är
+-- inomhus (IsIndoors). Där du går inomhus/utomhus sparas rutor om 4 yd,
+-- så kartan lär sig var byggnaderna finns. En pinnes plats räknas fram
+-- från var den sitter på minikartan.
+--   samma (båda inne eller båda ute) = gul som vanligt
+--   pinnen inne, du ute              = grå
+--   pinnen ute, du inne              = gul-grå
+------------------------------------------------------------------------
+do
+  local CELL = 4
+  -- minikartans bredd i yards per zoomnivå (0–5)
+  local OUT_YD = { 466.67, 400, 333.33, 266.67, 200, 133.33 }
+  local IN_YD  = { 300, 240, 180, 120, 80, 50 }
+
+  local function Cells()
+    DropLogDB = DropLogDB or {}
+    DropLogDB.indoor = DropLogDB.indoor or {}
+    return DropLogDB.indoor
+  end
+
+  local function PlayerWorld()
+    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetWorldPosFromMapPos) then return end
+    local map = C_Map.GetBestMapForUnit("player")
+    local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+    if not pos then return end
+    local cont, w = C_Map.GetWorldPosFromMapPos(map, pos)
+    if not cont or not w then return end
+    return cont, w.x, w.y            -- x = norr, y = väster (yards)
+  end
+
+  local function Key(cont, x, y)
+    return cont .. ":" .. math.floor(x / CELL) .. ":" .. math.floor(y / CELL)
+  end
+
+  -- true = inne, false = ute, nil = okänt (tittar även på rutorna runt om)
+  local function IndoorAt(cont, x, y)
+    local cells = Cells()
+    local v = cells[Key(cont, x, y)]
+    if v ~= nil then return v end
+    local inside, outside = 0, 0
+    for dx = -1, 1 do
+      for dy = -1, 1 do
+        local n = cells[Key(cont, x + dx * CELL, y + dy * CELL)]
+        if n == true then inside = inside + 1 elseif n == false then outside = outside + 1 end
+      end
+    end
+    if inside + outside == 0 then return nil end
+    return inside > outside
+  end
+
+  local function Learn()
+    local cont, x, y = PlayerWorld()
+    if not cont then return end
+    local inside = IsIndoors() and true or false
+    Cells()[Key(cont, x, y)] = inside
+  end
+
+  local function SetLook(pin, mode)
+    if pin.dlLook == mode then return end
+    pin.dlLook = mode
+    local desat, alpha = 0, 1
+    if mode == "grey" then desat, alpha = 1, 0.55
+    elseif mode == "half" then desat, alpha = 0.55, 0.85 end
+    pin:SetAlpha(alpha)
+    for _, r in ipairs({ pin:GetRegions() }) do
+      if r.SetDesaturation then pcall(r.SetDesaturation, r, desat)
+      elseif r.SetDesaturated then pcall(r.SetDesaturated, r, desat > 0.5) end
+    end
+  end
+
+  local function ShadePins()
+    if not active or not saved or Cfg().indoorShade == false then return end
+    local cont, px, py = PlayerWorld()
+    local facing = GetPlayerFacing and GetPlayerFacing()
+    local meIn = IsIndoors() and true or false
+    local mx, my = Minimap:GetCenter()
+    if not cont or not mx then return end
+    local ms = Minimap:GetEffectiveScale()
+    local zoom = (Minimap:GetZoom() or 0) + 1
+    local yd = ((meIn and IN_YD or OUT_YD)[zoom] or 300) / Minimap:GetWidth()
+    local rotate = GetCVar("rotateMinimap") == "1"
+    for _, pin in ipairs(saved.moved) do
+      if pin:IsShown() then
+        local cx, cy = pin:GetCenter()
+        if cx then
+          local s = pin:GetEffectiveScale()
+          local right = (cx * s - mx * ms) / ms * yd     -- yards åt höger på kartan
+          local up    = (cy * s - my * ms) / ms * yd     -- yards uppåt på kartan
+          local north, west
+          if rotate and facing then
+            north = up * math.cos(facing) + right * math.sin(facing)
+            west  = up * math.sin(facing) - right * math.cos(facing)
+          else
+            north, west = up, -right
+          end
+          local pinIn = IndoorAt(cont, px + north, py + west)
+          local mode = "normal"
+          if pinIn == true and not meIn then mode = "grey"
+          elseif pinIn == false and meIn then mode = "half" end
+          SetLook(pin, mode)
+        end
+      end
+    end
+  end
+
+  function HUD.ResetPinLook()
+    if not saved then return end
+    for _, pin in ipairs(saved.moved) do SetLook(pin, "normal") end
+  end
+
+  C_Timer.NewTicker(0.5, function()
+    Learn()
+    if active then ShadePins() end
+  end)
 end
 
 ------------------------------------------------------------------------
