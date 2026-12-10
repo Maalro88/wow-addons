@@ -3876,6 +3876,14 @@ local function SettingsHalsa()
     "Nere till vänster: du med namn, hälsa och resurs. I party staplas de andra precis ovanför, lite mindre. Klicka på en rad (även din egen) för att markera personen, t.ex. för att heala. Shift+dra flyttar (utanför strid).",
     function() return db.unitPanel ~= false end,
     function(v) db.unitPanel = v end)
+  UI.Toggle("targetFrame", "Target-ram i samma stil",
+    "Din target (motståndare, NPC eller vän) med porträtt, nivå, Elite/Sällsynt, hälsa och resurs. Ringen: röd = fiende, gul = neutral, grön = vän, klassfärg för spelare. Shift+dra flyttar den.",
+    function() return db.targetFrame ~= false end,
+    function(v) db.targetFrame = v end)
+  UI.Toggle("hideBlizz", "Göm spelets egna spelar-, target- och partyramar",
+    "FightLogs ramar ersätter spelets. Slå av för att få tillbaka spelets ramar. Byts bara utanför strid.",
+    function() return db.hideBlizz ~= false end,
+    function(v) db.hideBlizz = v end)
   UI.Button("unitReset", "Återställ placering", function() FL.ResetUnitPanel() end, 160)
   UI.CardEnd()
 end
@@ -4927,35 +4935,92 @@ local function Bar(parent, w, h, col)
   return b
 end
 
--- En rad: namn, hälsobar (orange) och resursbar (blå). small = party.
+-- En rad i stil med bilden: runt porträtt med ring i klassfärg, en liten
+-- diamant med klassikonen, namnet, tunn resursbar (blå/gul/röd) ovanpå en
+-- tjockare hälsobar (orange) och "90 / 100" under. Mörk ton bakom som
+-- bleknar åt höger. small = party (lite mindre).
+local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local function Circle(r, tex, size)
+  tex:SetSize(size, size)
+  if r.CreateMaskTexture then
+    local m = r:CreateMaskTexture()
+    m:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    m:SetAllPoints(tex)
+    tex:AddMaskTexture(m)
+  end
+end
+
 local function UnitRow(parent, unit, small)
-  local w = small and 150 or 210
+  local k = small and 0.72 or 1
+  local P, BW = math.floor(44 * k), math.floor(170 * k)
+  local w, h = 6 + P + 10 + BW + 8, P + 8
   local r = CreateFrame("Button", nil, parent, "SecureUnitButtonTemplate")
-  r:SetSize(w, small and 30 or 40)
+  r:SetSize(w, h)
   r.unit = unit
   -- klick = ta personen (eller dig själv) som target, t.ex. för att heala
   r:SetAttribute("unit", unit)
   r:SetAttribute("type1", "target")
   r:RegisterForClicks("AnyUp")
   if unit ~= "player" then RegisterUnitWatch(r) end   -- party-rader syns bara när personen finns
-  local hl = r:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetColorTexture(1, 1, 1, 0.08)
-  hl:SetAllPoints()
-  r.sel = r:CreateTexture(nil, "BACKGROUND")
-  r.sel:SetColorTexture(1, 0.82, 0.2, 0.18)     -- markerad = din target
-  r.sel:SetPoint("TOPLEFT", -3, 3)
-  r.sel:SetPoint("BOTTOMRIGHT", 3, -3)
+
+  -- mörk bakgrund som bleknar åt höger
+  local bg = r:CreateTexture(nil, "BACKGROUND", nil, -2)
+  bg:SetAllPoints()
+  bg:SetColorTexture(1, 1, 1, 1)
+  if bg.SetGradient and CreateColor then
+    bg:SetGradient("HORIZONTAL", CreateColor(0.05, 0.06, 0.1, 0.75), CreateColor(0.05, 0.06, 0.1, 0))
+  else
+    bg:SetVertexColor(0.05, 0.06, 0.1, 0.45)
+  end
+  r.sel = r:CreateTexture(nil, "BACKGROUND", nil, -1)
+  r.sel:SetAllPoints()
+  r.sel:SetColorTexture(1, 0.82, 0.2, 0.16)     -- markerad = din target
   r.sel:Hide()
+  local hl = r:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetColorTexture(1, 1, 1, 0.06)
+  hl:SetAllPoints()
+
+  -- porträtt med ring
+  r.ring = r:CreateTexture(nil, "ARTWORK", nil, 1)
+  Circle(r, r.ring, P + 4)
+  r.ring:SetPoint("LEFT", 6, 0)
+  r.ring:SetColorTexture(1, 1, 1, 1)
+  r.portrait = r:CreateTexture(nil, "ARTWORK", nil, 2)
+  Circle(r, r.portrait, P)
+  r.portrait:SetPoint("CENTER", r.ring, "CENTER")
+
+  -- klassdiamant till vänster om porträttet
+  local D = math.floor(16 * k)
+  r.gem = r:CreateTexture(nil, "OVERLAY", nil, 1)
+  r.gem:SetColorTexture(0.08, 0.09, 0.14, 1)
+  r.gem:SetSize(D, D)
+  r.gem:SetPoint("CENTER", r.ring, "BOTTOMLEFT", 4, 6)
+  r.gem:SetRotation(math.rad(45))
+  r.gemEdge = r:CreateTexture(nil, "OVERLAY", nil, 0)
+  r.gemEdge:SetColorTexture(1, 1, 1, 1)
+  r.gemEdge:SetSize(D + 3, D + 3)
+  r.gemEdge:SetPoint("CENTER", r.gem, "CENTER")
+  r.gemEdge:SetRotation(math.rad(45))
+  r.classIcon = r:CreateTexture(nil, "OVERLAY", nil, 2)
+  r.classIcon:SetSize(D * 0.8, D * 0.8)
+  r.classIcon:SetPoint("CENTER", r.gem, "CENTER")
+
+  -- namn, barer, siffror
+  local x = 6 + P + 10
   r.name = r:CreateFontString(nil, "OVERLAY")
-  r.name:SetFont(STANDARD_TEXT_FONT, small and 10 or 12, "OUTLINE")
-  r.name:SetPoint("TOPLEFT", 2, 0)
-  r.hp = Bar(r, w, small and 8 or 11, HP_COLOR)
-  r.hp:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2)
-  r.pw = Bar(r, w, small and 4 or 6, POWER_COLOR[0])
-  r.pw:SetPoint("TOPLEFT", r.hp, "BOTTOMLEFT", 0, -1)
-  r.text = r.hp:CreateFontString(nil, "OVERLAY")
+  r.name:SetFont(STANDARD_TEXT_FONT, small and 10 or 13, "OUTLINE")
+  r.name:SetPoint("TOPLEFT", x, -3)
+  r.level = r:CreateFontString(nil, "OVERLAY")
+  r.level:SetFont(STANDARD_TEXT_FONT, small and 8 or 10, "OUTLINE")
+  r.level:SetPoint("LEFT", r.name, "RIGHT", 6, 0)
+  r.pw = Bar(r, BW, small and 3 or 4, POWER_COLOR[0])
+  r.pw:SetPoint("TOPLEFT", x, -(small and 16 or 21))
+  r.hp = Bar(r, BW, small and 7 or 10, HP_COLOR)
+  r.hp:SetPoint("TOPLEFT", r.pw, "BOTTOMLEFT", 0, -1)
+  r.text = r:CreateFontString(nil, "OVERLAY")
   r.text:SetFont(STANDARD_TEXT_FONT, small and 8 or 9, "OUTLINE")
-  r.text:SetPoint("CENTER")
+  r.text:SetTextColor(0.8, 0.8, 0.85)
+  r.text:SetPoint("TOPLEFT", r.hp, "BOTTOMLEFT", 2, -1)
   return r
 end
 
@@ -4974,7 +5039,39 @@ local function PaintRow(r)
   local _, class = UnitClass(u)
   local cc = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
   r.name:SetText(name)
-  if cc then r.name:SetTextColor(cc.r, cc.g, cc.b) else r.name:SetTextColor(1, 1, 1) end
+  -- spelare: ring i klassfärg. NPC/mobs: röd = fiende, gul = neutral, grön = vän
+  local isPlayer = UnitIsPlayer(u)
+  local rr, rg, rb = 0.6, 0.6, 0.65
+  if isPlayer and cc then
+    rr, rg, rb = cc.r, cc.g, cc.b
+    r.name:SetTextColor(1, 1, 1)
+  else
+    local re = Safe(UnitReaction(u, "player")) or 4
+    if re <= 3 then rr, rg, rb = 1, 0.25, 0.2 elseif re == 4 then rr, rg, rb = 1, 0.85, 0.2 else rr, rg, rb = 0.3, 0.9, 0.4 end
+    r.name:SetTextColor(u == "player" and 1 or rr, u == "player" and 1 or rg, u == "player" and 1 or rb)
+  end
+  r.ring:SetVertexColor(rr, rg, rb)
+  r.gemEdge:SetVertexColor(rr, rg, rb)
+  local lvl = Safe(UnitLevel(u))
+  local cl = Safe(UnitClassification and UnitClassification(u))
+  local tag = (cl == "elite" or cl == "worldboss") and " |cffffd100Elite|r" or (cl == "rare" or cl == "rareelite") and " |cffc0c0ffSällsynt|r" or ""
+  r.level:SetText(lvl and lvl > 0 and ("|cffaaaaaa" .. lvl .. "|r" .. tag) or (lvl == -1 and "|cffff4444??|r" or ""))
+  if not isPlayer then cc = nil end
+  -- klassikon
+  local tc = isPlayer and class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
+  if tc then
+    r.classIcon:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
+    r.classIcon:SetTexCoord(tc[1], tc[2], tc[3], tc[4])
+    r.classIcon:Show()
+  else
+    r.classIcon:Hide()
+  end
+  -- porträttet (byts när personen byts, annars var 3:e sekund)
+  local guid = Safe(UnitGUID(u))
+  if r.portGuid ~= guid or GetTime() - (r.portT or 0) > 3 then
+    r.portGuid, r.portT = guid, GetTime()
+    SetPortraitTexture(r.portrait, u)
+  end
   -- StatusBar tar emot värdena direkt (fungerar även om spelet döljer siffrorna)
   r.hp:SetMinMaxValues(0, UnitHealthMax(u))
   r.hp:SetValue(UnitHealth(u))
@@ -4991,19 +5088,19 @@ local function PaintRow(r)
   else
     r.text:SetText("")
   end
-  r.sel:SetShown(UnitIsUnit(u, "target"))
+  r.sel:SetShown(u ~= "target" and UnitIsUnit(u, "target") and true or false)
   if u ~= "player" then r:SetAlpha(UnitInRange and Safe(UnitInRange(u)) == false and 0.5 or 1) end
 end
 
-local function CreatePanel()
-  local f = CreateFrame("Frame", "FightLogUnits", UIParent)
-  f:SetSize(220, 60)
+-- Shift+dra flyttar (rutnät + fäste i mitten), Shift+högerklick = inställningar.
+-- Raderna är klickbara (secure), så ramen flyttas bara utanför strid.
+local function Movable(f, posKey, defPoint, defX, defY)
   f:SetFrameStrata("LOW")
   f:SetClampedToScreen(true)
   f:SetMovable(true)
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self)
-    if InCombatLockdown() then return end   -- party-raderna är klickbara och får inte flyttas i strid
+    if InCombatLockdown() then return end
     self.dragging = true FL.ShowGrid(true) self:StartMoving()
   end)
   f:SetScript("OnDragStop", function(self)
@@ -5012,20 +5109,33 @@ local function CreatePanel()
     self.dragging = false
     FL.ShowGrid(false)
     FL.SnapToCenter(self)
-    db.unitPos = { x = self:GetLeft(), y = self:GetBottom() }
+    db[posKey] = { x = self:GetLeft(), y = self:GetBottom() }
     self:ClearAllPoints()
-    self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.unitPos.x, db.unitPos.y)
+    self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db[posKey].x, db[posKey].y)
   end)
   FL.HookSettingsClick(f, "Spelarram")
   f:HookScript("OnUpdate", function(self)
     local want = IsShiftKeyDown() or self.dragging or false
     if want ~= self.mouseOn and not InCombatLockdown() then self:EnableMouse(want) self.mouseOn = want end
   end)
-  if db.unitPos then
-    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.unitPos.x, db.unitPos.y)
-  else
-    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 40, 160)
+  f.resetPos = function()
+    db[posKey] = nil
+    f:ClearAllPoints()
+    f:SetPoint(defPoint, UIParent, defPoint, defX, defY)
   end
+  if db[posKey] then
+    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db[posKey].x, db[posKey].y)
+  else
+    f:SetPoint(defPoint, UIParent, defPoint, defX, defY)
+  end
+end
+
+local targetPanel
+
+local function CreatePanel()
+  local f = CreateFrame("Frame", "FightLogUnits", UIParent)
+  f:SetSize(238, 52)
+  Movable(f, "unitPos", "BOTTOMLEFT", 40, 160)
   f.rows = {}
   f.rows[1] = UnitRow(f, "player", false)
   f.rows[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
@@ -5040,25 +5150,68 @@ local function CreatePanel()
   return f
 end
 
+-- Target-ram i samma stil (motståndare, NPC:er och vänner du markerat)
+local function CreateTargetPanel()
+  local f = CreateFrame("Frame", "FightLogTarget", UIParent)
+  f:SetSize(238, 52)
+  Movable(f, "targetPos", "BOTTOMLEFT", 300, 160)
+  f.rows = { UnitRow(f, "target", false) }
+  f.rows[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)   -- syns bara när du har en target
+  return f
+end
+
+-- Spelets egna spelar-, target- och partyramar göms (flyttas till en dold
+-- förälder utanför strid) och kommer tillbaka när du slår av valet.
+local hiddenParent
+local BLIZZ_FRAMES = { "PlayerFrame", "TargetFrame", "PartyFrame",
+  "PartyMemberFrame1", "PartyMemberFrame2", "PartyMemberFrame3", "PartyMemberFrame4" }
+local function HideBlizzard(hide)
+  if InCombatLockdown() then return end
+  hiddenParent = hiddenParent or CreateFrame("Frame")
+  hiddenParent:Hide()
+  for _, n in ipairs(BLIZZ_FRAMES) do
+    local fr = _G[n]
+    -- spelets target-ram göms bara om FightLogs target-ram är på
+    local want = hide and (n ~= "TargetFrame" or db.targetFrame ~= false) or false
+    if fr and fr.SetParent and (fr.flHidden or false) ~= want then
+      if want then
+        fr.flOldParent = fr.flOldParent or fr:GetParent()
+        pcall(fr.SetParent, fr, hiddenParent)
+      elseif fr.flOldParent then
+        pcall(fr.SetParent, fr, fr.flOldParent)
+      end
+      fr.flHidden = want
+    end
+  end
+end
+
 local function UpdatePanel()
-  if db.unitPanel == false then
-    if panel and not InCombatLockdown() then panel:Hide() end
+  local on = db.unitPanel ~= false
+  HideBlizzard(on and db.hideBlizz ~= false)
+  if not on then
+    if not InCombatLockdown() then
+      if panel then panel:Hide() end
+      if targetPanel then targetPanel:Hide() end
+    end
     return
   end
   if not panel then
-    if InCombatLockdown() then return end   -- klickbara party-rader skapas utanför strid
+    if InCombatLockdown() then return end   -- klickbara rader skapas utanför strid
     panel = CreatePanel()
+    targetPanel = CreateTargetPanel()
   end
-  if not panel:IsShown() and not InCombatLockdown() then panel:Show() end
+  if not InCombatLockdown() then
+    if not panel:IsShown() then panel:Show() end
+    local wantT = db.targetFrame ~= false
+    if targetPanel:IsShown() ~= wantT then targetPanel:SetShown(wantT) end
+  end
   for _, r in ipairs(panel.rows) do PaintRow(r) end
+  if targetPanel:IsShown() then PaintRow(targetPanel.rows[1]) end
 end
 
 function FL.ResetUnitPanel()
-  db.unitPos, db.arcX, db.arcY = nil, nil, nil
-  if panel and not InCombatLockdown() then
-    panel:ClearAllPoints()
-    panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 40, 160)
-  end
+  db.arcX, db.arcY = nil, nil
+  if panel and not InCombatLockdown() then panel.resetPos() targetPanel.resetPos() end
   if arcs then
     arcs:ClearAllPoints()
     arcs:SetPoint("CENTER", UIParent, "CENTER", 0, -40)
