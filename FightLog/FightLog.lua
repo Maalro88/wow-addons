@@ -3834,6 +3834,10 @@ local function SettingsFiender()
     "Över fiendernas huvuden: runt porträtt med ring (röd = fiende, gul = neutral), namn, nivå (+ = elite) och en tunn hälsobar i stället för spelets egna plattor. Din target är lite större, övriga lite svagare. Kräver att namnplattorna är på (tangenten V).",
     function() return db.plateStyle ~= false end,
     function(v) db.plateStyle = v end)
+  UI.Toggle("friendPlates", "Ramar över vänliga spelare",
+    "Alliance-spelare och deras pets får samma ram över huvudet som din egen (porträtt till vänster, klassfärgad ring, hälsobar). Slår på spelets namnplattor för vänliga (det spelet annars bara visar som namn). Vänliga NPC:er påverkas inte.",
+    function() return db.friendPlates ~= false end,
+    function(v) db.friendPlates = v FL.ApplyFriendPlates(true) end)
   UI.Toggle("plates", "Kombopoäng och dina debuffs över fienderna",
     "Över fiendens namnplatta: dina kombopoäng (Rogue, Druid i Cat Form) som 5 prickar, och ikoner för dina egna debuffs – gift, DoTs, Sunder, roots – med sekunder kvar (röda sista 3 s) och stackar. Kräver att namnplattorna är på (tangenten V).",
     function() return db.plates ~= false end,
@@ -4474,6 +4478,25 @@ local function UpdatePlate(unit, plate, combo)
     end
   end
   f:SetShown(showCombo or #list > 0)
+end
+
+-- Spelet visar vänliga spelare bara som namn tills dess namnplattor slås på.
+-- Görs utanför strid (inställningen är skyddad i strid).
+function FL.ApplyFriendPlates(changed)
+  if not db or InCombatLockdown() then return end
+  local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+  local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+  if not get or not set then return end
+  local want = db.friendPlates ~= false and "1" or "0"
+  -- av: rör bara om du stängde av den här (inte om du själv har dem på sedan tidigare)
+  if want == "0" and not changed then return end
+  if get("nameplateShowFriends") ~= want then pcall(set, "nameplateShowFriends", want) end
+end
+do
+  local cf = CreateFrame("Frame")
+  cf:RegisterEvent("PLAYER_ENTERING_WORLD")
+  cf:RegisterEvent("PLAYER_REGEN_ENABLED")
+  cf:SetScript("OnEvent", function() FL.ApplyFriendPlates() end)
 end
 
 function FL.UpdatePlates()
