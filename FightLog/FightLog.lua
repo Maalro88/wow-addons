@@ -1974,7 +1974,7 @@ local function CreateBuffBars()
   else
     f:SetPoint("BOTTOMRIGHT", UIParent, "CENTER", -60, -120)   -- till vänster om kö-rutan
   end
-  FL.HookSettingsClick(f, "Under striden")
+  FL.HookSettingsClick(f, "Buff-barer")
   f.unlockBg = f:CreateTexture(nil, "BACKGROUND")
   f.unlockBg:SetAllPoints()
   f.unlockBg:SetColorTexture(1, 0.55, 0.2, 0.35)
@@ -3037,18 +3037,19 @@ function UI.Toggle(key, label, desc, get, set)
   end)
   cb:Show()
   local fs = FS(GameFontHighlight)
-  fs:SetPoint("TOPLEFT", 42, -UI.y)
-  fs:SetText(label)
-  UI.y = UI.y + 18
-  if desc then
-    local d = FS(GameFontHighlightSmall)
-    d:SetPoint("TOPLEFT", 42, -UI.y)
-    d:SetWidth(W - 60)
-    d:SetTextColor(0.6, 0.6, 0.66)
-    d:SetText(desc)
-    UI.y = UI.y + d:GetStringHeight() + 4
-  end
-  UI.y = UI.y + 8
+  fs:SetPoint("TOPLEFT", 42, -UI.y - 2)
+  fs:SetWordWrap(false)
+  fs:SetText(desc and (label .. "  |cff666670(?)|r") or label)
+  -- raden (även texten) är klickbar, och förklaringen visas när musen är över
+  cb:SetHitRectInsets(0, -(fs:GetStringWidth() + 20), 0, 0)
+  cb:SetScript("OnEnter", desc and function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(label, 1, 0.82, 0.5)
+    GameTooltip:AddLine(desc, 0.9, 0.9, 0.9, true)
+    GameTooltip:Show()
+  end or nil)
+  cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  UI.y = UI.y + 26
 end
 
 -- Knapp. Flera på samma rad: ange x och sameRow = true för knapparna efter den första.
@@ -3692,22 +3693,78 @@ local function RenderEnemies()
   end
 end
 
-local function RenderSettings()
-  UI.Heading("Inställningar", "Slå av och på funktioner här i stället för att skriva kommandon. Allt sparas direkt.")
+local RenderSettings = (function() -- egen funktion (håller nere antalet variabler på toppnivå)
+-- Inställningar: kategorier överst, en kategori i taget. Varje rad är kort –
+-- håll musen över raden för hela förklaringen.
+local SET_CATS = {
+  { key = "strid",   label = "Strid" },
+  { key = "ko",      label = "Kö-ruta & barer" },
+  { key = "fiender", label = "Över fienderna" },
+  { key = "halsa",   label = "Hälsa & party" },
+  { key = "kompass", label = "Kompassbar" },
+  { key = "target",  label = "Target & macron" },
+  { key = "data",    label = "Data" },
+}
+-- vilken kategori en ruta ligger i (för Shift+högerklick på en del)
+FL.CARD_CAT = {
+  ["Rådgivare"] = "strid", ["Spell-kö"] = "strid",
+  ["Kö-rutan"] = "ko", ["Buff-barer"] = "ko", ["Under striden"] = "ko",
+  ["Över fienderna"] = "fiender",
+  ["Hälsa & party"] = "halsa", ["Bågar runt karaktären"] = "halsa", ["Spelarram"] = "halsa",
+  ["Kompassbar (uppe i mitten)"] = "kompass", ["Kompassbar"] = "kompass",
+  ["Tab-target"] = "target", ["Rotations-macro (en knapp)"] = "target",
+  ["Data"] = "data",
+}
 
-  UI.CardStart("Under striden", GREEN)
-  UI.Toggle("advisor", "Spellrådgivare",
-    "Bästa knappen lyser på dina actionbars (grön = snabbast, blå = spara resurs, guld = avsluta).",
+local function CatChips()
+  local x, y = 2, UI.y
+  local cur = db.setCat or "strid"
+  for _, c in ipairs(SET_CATS) do
+    local key = "cat_" .. c.key
+    local b = UI.widgets[key]
+    if not b then
+      b = CreateFrame("Button", nil, UI.child)
+      b.bg = b:CreateTexture(nil, "BACKGROUND")
+      b.bg:SetAllPoints()
+      b.line = b:CreateTexture(nil, "ARTWORK")
+      b.line:SetPoint("BOTTOMLEFT", 4, 0)
+      b.line:SetPoint("BOTTOMRIGHT", -4, 0)
+      b.line:SetHeight(2)
+      b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      b.text:SetPoint("CENTER", 0, 1)
+      local hl = b:CreateTexture(nil, "HIGHLIGHT")
+      hl:SetColorTexture(1, 1, 1, 0.07)
+      hl:SetAllPoints()
+      UI.widgets[key] = b
+    end
+    b.text:SetText(c.label)
+    local w = b.text:GetStringWidth() + 20
+    if x + w > W then x, y = 2, y + 28 end
+    b:SetSize(w, 24)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", x, -y)
+    local sel = c.key == cur
+    b.bg:SetColorTexture(1, 1, 1, sel and 0.10 or 0.035)
+    b.line:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+    b.line:SetShown(sel)
+    if sel then b.text:SetTextColor(1, 0.82, 0.5) else b.text:SetTextColor(0.8, 0.8, 0.85) end
+    b:SetScript("OnClick", function()
+      db.setCat = c.key
+      if FL.frame then FL.frame.scroll:SetVerticalScroll(0) end
+      FL.Refresh()
+    end)
+    b:Show()
+    x = x + w + 4
+  end
+  UI.y = y + 36
+end
+
+local function SettingsStrid()
+  UI.CardStart("Rådgivare", GREEN)
+  UI.Toggle("advisor", "Spellrådgivare (bästa knappen lyser)",
+    "Bästa knappen lyser på dina actionbars: grön = snabbast, blå = spara resurs, guld = avsluta.",
     function() return db.advisor end,
     function(v) db.advisor = v UpdateAdvisor() end)
-  UI.Toggle("queue", "Kö-ruta nära karaktären",
-    "Visar NÄSTA (tre kommande attacker), GJORT (dina senaste), buffar att fixa och cooldowns att använda.",
-    function() return db.queue end,
-    function(v) db.queue = v FL.UpdateQueueFrame(advice.queue or {}) end)
-  UI.Toggle("chat", "Rad i chatten efter varje fight",
-    "T.ex. \"Timberling 8.2 s · ~41 DPS · +5% mot ditt snitt\".",
-    function() return db.chat end,
-    function(v) db.chat = v end)
   UI.Toggle("interrupt", "Föreslå avbrott när mobben castar",
     "AVBRYT! visas överst i kö-rutan och knappen lyser rött när din target castar – helningar är viktigast. FightLog lär sig också vad varje sorts mob castar och visar det innan du drar den.",
     function() return db.useInterrupt ~= false end,
@@ -3720,43 +3777,13 @@ local function RenderSettings()
     "Rotar mobben precis innan den når dig, så står den kvar på avstånd medan du castar (lila i kö-rutan). Står den redan vid dig: rota och backa några steg.",
     function() return db.useControl ~= false end,
     function(v) db.useControl = v end)
-  UI.Toggle("rangeDots", "Räckviddsprickar i kö-rutan",
-    "1 prick = nära/melee, 2 = mellan, 3 = max räckvidd. Grönt normalt, orange vid yttersta kanten (når fortfarande), rött utom räckvidd. Bredvid: dina spells – de som når just nu lyser, resten är gråa. Fiende som target: attacker. Vän som target (party eller inte): heals och buffar.",
-    function() return db.rangeDots ~= false end,
-    function(v) db.rangeDots = v end)
-  UI.Toggle("buffBars", "Buff-timrar som barer",
-    "En bar per buff du själv kan sätta (Seal, Blessing, Mark of the Wild …). Alla barer är lika långa och fylls från vänster till höger medan tiden går – en 1-timmes buff fylls bara långsammare än en på 30 s. Orange när det är lite kvar. Full röd blinkande bar = slut, sätt den igen. Kortast tid längst ner, längre buffar ovanför. Flytta: håll Shift och dra med vänster musknapp.",
-    function() return db.buffBars ~= false end,
-    function(v) db.buffBars = v end)
-  UI.Toggle("plates", "Kombopoäng och dina debuffs över fienderna",
-    "Över fiendens namnplatta: dina kombopoäng (Rogue, Druid i Cat Form) på din target som 5 prickar, och ikoner för dina egna debuffs på varje fiende – gift, DoTs, Sunder, roots – med sekunder kvar (röda sista 3 s) och antal stackar. Kräver att fiendernas namnplattor är på (tangenten V).",
-    function() return db.plates ~= false end,
-    function(v) db.plates = v end)
+  UI.Toggle("chat", "Rad i chatten efter varje fight",
+    "T.ex. \"Timberling 8.2 s · ~41 DPS · +5% mot ditt snitt\".",
+    function() return db.chat end,
+    function(v) db.chat = v end)
   UI.CardEnd()
 
-  UI.CardStart("Kö-rutan", BLUE)
-  UI.Button("move", FL.QueueUnlocked() and "Lås kö-rutan" or "Flytta kö-rutan", function()
-    FL.ToggleQueueMove()
-    FL.Refresh()
-  end, 160)
-  UI.Button("resetpos", "Återställ plats", function()
-    FL.ResetQueuePos()
-    FL.ResetBarPos()
-    Print("Kö-rutan är tillbaka på sin vanliga plats.")
-  end, 140, 186, true)
-  local warn = db.buffWarn or BUFF_WARN
-  UI.Button("buffwarn", string.format("Buff-påminnelse: %d min kvar", warn / 60), function()
-    local nextV = BUFF_WARN_CHOICES[1]
-    for i, v in ipairs(BUFF_WARN_CHOICES) do
-      if v == warn then nextV = BUFF_WARN_CHOICES[i % #BUFF_WARN_CHOICES + 1] end
-    end
-    db.buffWarn = nextV
-    FL.Refresh()
-  end, 230)
-  UI.Small("Flytta: rutan blir orange – dra den dit du vill och tryck Lås. Buff-påminnelsen visas före fight när en buff (t.ex. Mark of the Wild) har mindre tid kvar än så här. Klicka för att byta (1, 2, 5 eller 10 min).")
-  UI.CardEnd()
-
-  UI.CardStart("Spell-kö (tryck nästa spell i förväg)", GREEN)
+  UI.CardStart("Spell-kö", BLUE)
   local getCVar = (C_CVar and C_CVar.GetCVar) or GetCVar
   local setCVar = (C_CVar and C_CVar.SetCVar) or SetCVar
   local sqw = tonumber(getCVar and getCVar("SpellQueueWindow") or nil)
@@ -3771,39 +3798,103 @@ local function RenderSettings()
       Print(string.format("Spell-kö: %d ms. Du kan trycka nästa spell så här länge innan den förra är klar.", nextV))
       FL.Refresh()
     end, 180)
-    UI.Small("Spelets egen funktion: tryck nästa spell strax innan den du castar är klar, så startar den direkt efteråt utan glapp. Gäller en spell framåt. Högre = mer tid att trycka i förväg (max 400 ms). Klicka för att byta 100 / 200 / 300 / 400 ms.")
+    UI.Small("Tryck nästa spell strax innan den du castar är klar, så startar den direkt efteråt. Klicka för att byta 100 / 200 / 300 / 400 ms.")
   else
     UI.Small("Din klient har ingen inställning för spell-kö.")
   end
   UI.CardEnd()
+end
 
-  UI.CardStart("Hälsa & party", RED)
-  UI.Toggle("arcs", "Bågar runt karaktären",
-    "Hälsa som en orange båge till vänster om karaktären och mana/rage/energy till höger. Syns i strid eller när något inte är fullt. Pulserar under 30 % hälsa.",
+local function SettingsKo()
+  UI.CardStart("Kö-rutan", BLUE)
+  UI.Toggle("queue", "Visa kö-rutan nära karaktären",
+    "Visar NÄSTA (tre kommande attacker), GJORT (dina senaste), buffar att fixa och cooldowns att använda.",
+    function() return db.queue end,
+    function(v) db.queue = v FL.UpdateQueueFrame(advice.queue or {}) end)
+  UI.Toggle("rangeDots", "Räckviddsprickar och pil",
+    "1 prick = nära/melee, 2 = mellan, 3 = max räckvidd. Grönt normalt, orange vid yttersta kanten, rött utom räckvidd. Pilen pekar åt targeten. Bredvid: dina spells – de som når just nu lyser.",
+    function() return db.rangeDots ~= false end,
+    function(v) db.rangeDots = v end)
+  UI.Button("move", FL.QueueUnlocked() and "Lås kö-rutan" or "Flytta kö-rutan", function()
+    FL.ToggleQueueMove()
+    FL.Refresh()
+  end, 160)
+  UI.Button("resetpos", "Återställ plats", function()
+    FL.ResetQueuePos()
+    FL.ResetBarPos()
+    Print("Kö-rutan och buff-barerna är tillbaka på sina vanliga platser.")
+  end, 140, 186, true)
+  UI.CardEnd()
+
+  UI.CardStart("Buff-barer", GREEN)
+  UI.Toggle("buffBars", "Buff-timrar som barer",
+    "En bar per buff du själv kan sätta (Seal, Blessing, Mark of the Wild …). Alla barer är lika långa och fylls från vänster till höger – en 1-timmes buff fylls bara långsammare. Orange när det är lite kvar, röd blinkande = sätt den igen. Kortast tid längst ner.",
+    function() return db.buffBars ~= false end,
+    function(v) db.buffBars = v end)
+  local warn = db.buffWarn or BUFF_WARN
+  UI.Button("buffwarn", string.format("Buff-påminnelse: %d min kvar", warn / 60), function()
+    local nextV = BUFF_WARN_CHOICES[1]
+    for i, v in ipairs(BUFF_WARN_CHOICES) do
+      if v == warn then nextV = BUFF_WARN_CHOICES[i % #BUFF_WARN_CHOICES + 1] end
+    end
+    db.buffWarn = nextV
+    FL.Refresh()
+  end, 230)
+  UI.Small("Påminnelsen visas före fight när en buff har mindre tid kvar än så här (1, 2, 5 eller 10 min).")
+  UI.CardEnd()
+end
+
+local function SettingsFiender()
+  UI.CardStart("Över fienderna", RED)
+  UI.Toggle("plates", "Kombopoäng och dina debuffs över fienderna",
+    "Över fiendens namnplatta: dina kombopoäng (Rogue, Druid i Cat Form) som 5 prickar, och ikoner för dina egna debuffs – gift, DoTs, Sunder, roots – med sekunder kvar (röda sista 3 s) och stackar. Kräver att namnplattorna är på (tangenten V).",
+    function() return db.plates ~= false end,
+    function(v) db.plates = v end)
+  UI.CardEnd()
+end
+
+local function SettingsHalsa()
+  UI.CardStart("Bågar runt karaktären", RED)
+  UI.Toggle("arcs", "Visa bågarna",
+    "Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd). Fulla när du är full, sjunker när du tar skada eller använder resurs. Pulserar under 30 % hälsa.",
     function() return db.arcs ~= false end,
     function(v) db.arcs = v end)
   UI.Toggle("arcsAlways", "Visa bågarna hela tiden", "Av = bara i strid eller när hälsa/resurs inte är full.",
     function() return db.arcsAlways ~= false end,
     function(v) db.arcsAlways = v end)
-  UI.Button("arcUp", "Bågar upp", function() FL.SetArcHeight((db.arcY or -40) + 10) end, 110)
-  UI.Button("arcDown", "Bågar ner", function() FL.SetArcHeight((db.arcY or -40) - 10) end, 110, 130, true)
-  UI.Button("arcWide", "Bredare", function() FL.SetArcShape((db.arcW or 12) + 3, db.arcR or 150) end, 110)
-  UI.Button("arcThin", "Smalare", function() FL.SetArcShape((db.arcW or 12) - 3, db.arcR or 150) end, 110, 130, true)
-  UI.Button("arcOut", "Längre ut", function() FL.SetArcShape(db.arcW or 12, (db.arcR or 150) + 15) end, 110)
-  UI.Button("arcIn", "Närmare", function() FL.SetArcShape(db.arcW or 12, (db.arcR or 150) - 15) end, 110, 130, true)
-  UI.Small(string.format("Bågarna: %d px breda (6–20), %d px från karaktären. Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd).", db.arcW or 12, db.arcR or 150))
+  UI.Button("arcUp", "Upp", function() FL.SetArcHeight((db.arcY or -40) + 10) end, 100)
+  UI.Button("arcDown", "Ner", function() FL.SetArcHeight((db.arcY or -40) - 10) end, 100, 120, true)
+  UI.Button("arcWide", "Bredare", function() FL.SetArcShape((db.arcW or 12) + 3, db.arcR or 150) end, 100, 230, true)
+  UI.Button("arcThin", "Smalare", function() FL.SetArcShape((db.arcW or 12) - 3, db.arcR or 150) end, 100, 336, true)
+  UI.Button("arcOut", "Längre ut", function() FL.SetArcShape(db.arcW or 12, (db.arcR or 150) + 15) end, 100, 442, true)
+  UI.Button("arcIn", "Närmare", function() FL.SetArcShape(db.arcW or 12, (db.arcR or 150) - 15) end, 100, 548, true)
+  UI.Small(string.format("Nu: %d px breda, %d px från karaktären.", db.arcW or 12, db.arcR or 150))
+  UI.CardEnd()
+
+  UI.CardStart("Spelarram", BLUE)
   UI.Toggle("unitPanel", "Spelarram med partyt ovanför",
-    "Nere till vänster: du med namn, hälsa och resurs. Är du i party staplas de andra precis ovanför, lite mindre. Klicka på en rad (även din egen) för att markera personen, t.ex. för att heala. Shift+dra flyttar, utanför strid.",
+    "Nere till vänster: du med namn, hälsa och resurs. I party staplas de andra precis ovanför, lite mindre. Klicka på en rad (även din egen) för att markera personen, t.ex. för att heala. Shift+dra flyttar (utanför strid).",
     function() return db.unitPanel ~= false end,
     function(v) db.unitPanel = v end)
   UI.Button("unitReset", "Återställ placering", function() FL.ResetUnitPanel() end, 160)
   UI.CardEnd()
+end
 
-  UI.CardStart("Kompassbar (uppe i mitten)", ACCENT)
+local function SettingsKompass()
+  UI.CardStart("Kompassbar", ACCENT)
   UI.Toggle("compass", "Visa kompassbaren",
-    "En bar uppe i mitten som visar var saker är i förhållande till dit du tittar: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Visas när du har en target, slåss eller har en kartnål.",
+    "En bar uppe i mitten: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Visas när du har en target, slåss eller har en kartnål.",
     function() return db.compass ~= false end,
     function(v) db.compass = v end)
+  UI.Toggle("compassWithHud", "Följer kart-HUD:en (Shift+N)", "Kompassbaren kommer upp tillsammans med kartan mitt på skärmen och försvinner när du stänger den.",
+    function() return db.compassWithHud ~= false end,
+    function(v) db.compassWithHud = v end)
+  UI.Toggle("compassAlways", "Visa hela tiden (även utan target)", nil,
+    function() return db.compassAlways == true end,
+    function(v) db.compassAlways = v end)
+  UI.CardEnd()
+
+  UI.CardStart("Vad baren visar", ACCENT)
   local function ShowToggle(key, label, desc)
     UI.Toggle("compass_" .. key, label, desc,
       function() return FL.CompassWant(key) end,
@@ -3813,21 +3904,18 @@ local function RenderSettings()
       end)
   end
   ShowToggle("target", "Din target", "Röd = fiende, gul = neutral, grön = vän. Raid-ikonen om den har en. Svagare när den är utanför bild och riktningen räknas fram.")
-  ShowToggle("names", "Targetens namn under markören")
+  ShowToggle("names", "Targetens namn")
+  ShowToggle("arrow", "Pil och avstånd till targeten", "En pil under baren som pekar åt targeten (upp = rakt fram) och ungefärligt avstånd, t.ex. \"10–28 m\".")
   ShowToggle("enemies", "Fiender som slåss mot dig", "Små röda prickar – så du ser om någon kommer bakifrån.")
-  ShowToggle("arrow", "Pil och avstånd till targeten", "En pil under baren som pekar åt targeten (upp = rakt fram) och ungefärligt avstånd. Avståndet ringas in med dina knappars räckvidd, t.ex. \"10–28 m\".")
+  ShowToggle("quests", "Quests", "? = lämna in, ! = ny quest, gul prick = pågående mål. Den du tittar mot får namn och avstånd. Bara inom ~550 m.")
+  ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd.")
+  ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
   UI.Toggle("distYards", "Avstånd i yards (annars meter)", nil,
     function() return db.distYards == true end,
     function(v) db.distYards = v end)
-  ShowToggle("quests", "Quests", "? = lämna in, ! = ny quest att ta, gul prick = pågående mål. Den du tittar mot får namn och avstånd. Bara quests inom ~550 m.")
-  ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
-  ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd i yards.")
-  UI.Toggle("compassWithHud", "Visa baren när kart-HUD:en är på (Shift+N)", "Kompassbaren kommer upp automatiskt tillsammans med kartan mitt på skärmen och försvinner när du stänger den.",
-    function() return db.compassWithHud ~= false end,
-    function(v) db.compassWithHud = v end)
-  UI.Toggle("compassAlways", "Visa baren hela tiden (även utan target)", nil,
-    function() return db.compassAlways == true end,
-    function(v) db.compassAlways = v end)
+  UI.CardEnd()
+
+  UI.CardStart("Placering", ACCENT)
   UI.Button("compassFov", string.format("Synfält: %d°", db.compassFov or 90), function()
     local choices = { 70, 80, 90, 100, 110 }
     local cur, nextV = db.compassFov or 90, 70
@@ -3836,16 +3924,19 @@ local function RenderSettings()
     FL.Refresh()
   end, 140)
   UI.Button("compassReset", "Återställ placering", function() FL.ResetCompass() end, 160, 164, true)
-  UI.Small("Flytta baren: håll Shift och dra den dit du vill (utanför strid). Ett rutnät visas medan du drar, och nära mittlinjen fastnar den exakt i mitten. Shift+högerklick på kompassbaren, kö-rutan eller buff-barerna öppnar deras inställningar här.")
-  UI.Small("Hamnar markören för långt ut eller för nära mitten jämfört med var mobben står på skärmen? Klicka för att justera synfältet (70–110°).")
+  UI.Small("Synfält: justera om markören inte står där mobben syns på skärmen. Flytta baren: Shift+dra (rutnät visas, fastnar i mitten).")
   UI.CardEnd()
+end
 
+local function SettingsTarget()
+  local getCVar = (C_CVar and C_CVar.GetCVar) or GetCVar
+  local setCVar = (C_CVar and C_CVar.SetCVar) or SetCVar
   UI.CardStart("Tab-target", BLUE)
   -- Tab hoppar över små djur (critters). Spelets inställningar: gammal Tab
   -- (närmast framför dig, allt du kan attackera) + namnplattor på "minor"-mobs.
   local TAB_CVARS = { TargetNearestUseNew = "0", nameplateShowEnemyMinus = "1" }
   UI.Toggle("tabCritters", "Tab tar även små djur (kaniner, råttor …)",
-    "Byter till spelets gamla Tab-target (närmast framför dig av allt du kan attackera) och visar namnplattor på små mobs, så att Tab inte hoppar över dem. Slå av för att få tillbaka spelets vanliga inställningar.",
+    "Byter till spelets gamla Tab-target och visar namnplattor på små mobs, så att Tab inte hoppar över dem. Slå av för att få tillbaka spelets vanliga inställningar.",
     function() return db.tabCritters == true end,
     function(v)
       if InCombatLockdown() then Print("Ändra efter striden.") return end
@@ -3865,12 +3956,10 @@ local function RenderSettings()
       db.tabCritters = v
       Print(v and "Tab tar nu även små djur." or "Tab är tillbaka som vanligt.")
     end)
-  UI.Button("critterMacro", "Skapa critter-macro", function() FL.UpdateCritterMacro(false, true) end, 200)
   local known = 0
   for _ in pairs(db.critters or {}) do known = known + 1 end
-  UI.Small(string.format("Fungerar inte Tab på små djur i Forever? Macron \"Critter\" tar ett litet djur nära dig (Rabbit, Squirrel, Rat …). " ..
-    "Klicka, släpp den på en knapp och ge knappen en tangent. FightLog lär sig namnen på critters du ser och uppdaterar macron själv (%d inlärda). " ..
-    "Tar den inte ett djur? Håll musen över djuret en gång – då hamnar det först i macron.", known))
+  UI.Button("critterMacro", "Skapa critter-macro", function() FL.UpdateCritterMacro(false, true) end, 200)
+  UI.Small(string.format("Macron \"Critter\" tar ett litet djur nära dig – släpp den på en knapp med en tangent. Den lär sig namnen själv (%d inlärda). Tar den inte djuret? Håll musen över det en gång.", known))
   UI.CardEnd()
 
   UI.CardStart("Rotations-macro (en knapp)", ACCENT)
@@ -3883,19 +3972,33 @@ local function RenderSettings()
   end
   UI.Button("macro", "Skapa / uppdatera macro", function() FL.UpdateMacro(false, true) end, 200)
   UI.Toggle("macroAuto", "Uppdatera macron automatiskt efter varje fight",
-    "Om dina fights visar en snabbare öppning eller att manan brukar ta slut byts macron ut – alltid utanför strid.",
+    "Om dina fights visar en snabbare öppning eller att manan brukar ta slut byts macron ut – alltid utanför strid. Varje tryck castar nästa spell i listan; du trycker själv varje gång.",
     function() return db.macroAuto end,
     function(v) db.macroAuto = v end)
-  UI.Small("Varje tryck castar nästa spell i listan. Den börjar om när du byter target eller striden tar slut. Den är fast (kan inte tänka som rådgivaren) och fastnar på en spell som misslyckas (t.ex. utom räckhåll) tills den lyckas. Du trycker själv varje gång – inget castas automatiskt.")
   UI.CardEnd()
+end
 
+local function SettingsData()
   UI.CardStart("Data", RED)
   UI.Line(string.format("%d fights sparade · %d byggen", #db.fights, db.buildCount or 0), { 0.8, 0.8, 0.85 })
   UI.Button("reset", "Radera alla fights", function() StaticPopup_Show("FIGHTLOG_RESET") end, 160)
   UI.CardEnd()
-
-  UI.Small("Kommandona fungerar fortfarande om du vill: /fl rad · /fl ko · /fl flytta · /fl tyst")
+  UI.Small("Kommandon om du vill: /fl rad · /fl ko · /fl flytta · /fl tyst")
 end
+
+local SET_RENDER = {
+  strid = SettingsStrid, ko = SettingsKo, fiender = SettingsFiender, halsa = SettingsHalsa,
+  kompass = SettingsKompass, target = SettingsTarget, data = SettingsData,
+}
+
+local function Render()
+  UI.Heading("Inställningar", "Välj ett område. Håll musen över en rad för hela förklaringen. Allt sparas direkt. Shift+högerklick på en del i spelet öppnar dess inställningar.")
+  CatChips()
+  local r = SET_RENDER[db.setCat or "strid"] or SettingsStrid
+  r()
+end
+return Render
+end)()
 
 -- sista fliken (Inställningar) visas som ett kugghjul så att alla får plats
 local TABS = { "Tips", "Former", "Öppningar", "Abilities", "Spells", "Passiva", "Fiender", "Mana", "Byggen",
@@ -4059,6 +4162,7 @@ end
 function FL.OpenSettingsAt(cardTitle)
   FL.frame = FL.frame or CreateWindow()
   db.tab = #TABS
+  if FL.CARD_CAT and FL.CARD_CAT[cardTitle] then db.setCat = FL.CARD_CAT[cardTitle] end
   FL.frame:Show()
   FL.frame.scroll:SetVerticalScroll(0)
   FL.Refresh()
@@ -4435,7 +4539,7 @@ local function CreateCompass()
       self.mouseOn = want
     end
   end)
-  FL.HookSettingsClick(f, "Kompassbar (uppe i mitten)")
+  FL.HookSettingsClick(f, "Kompassbar")
   if db.compassX then
     f:ClearAllPoints()
     f:SetPoint("TOP", UIParent, "TOP", db.compassX, -(db.compassY or 70))
@@ -4912,7 +5016,7 @@ local function CreatePanel()
     self:ClearAllPoints()
     self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.unitPos.x, db.unitPos.y)
   end)
-  FL.HookSettingsClick(f, "Hälsa & party")
+  FL.HookSettingsClick(f, "Spelarram")
   f:HookScript("OnUpdate", function(self)
     local want = IsShiftKeyDown() or self.dragging or false
     if want ~= self.mouseOn and not InCombatLockdown() then self:EnableMouse(want) self.mouseOn = want end
