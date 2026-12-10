@@ -3782,16 +3782,16 @@ local function RenderSettings()
     "Hälsa som en orange båge till vänster om karaktären och mana/rage/energy till höger. Syns i strid eller när något inte är fullt. Pulserar under 30 % hälsa.",
     function() return db.arcs ~= false end,
     function(v) db.arcs = v end)
-  UI.Toggle("arcsAlways", "Visa bågarna hela tiden", nil,
-    function() return db.arcsAlways == true end,
+  UI.Toggle("arcsAlways", "Visa bågarna hela tiden", "Av = bara i strid eller när hälsa/resurs inte är full.",
+    function() return db.arcsAlways ~= false end,
     function(v) db.arcsAlways = v end)
   UI.Button("arcUp", "Bågar upp", function() FL.SetArcHeight((db.arcY or -40) + 10) end, 110)
   UI.Button("arcDown", "Bågar ner", function() FL.SetArcHeight((db.arcY or -40) - 10) end, 110, 130, true)
-  UI.Button("arcWide", "Bredare", function() FL.SetArcShape((db.arcW or 9) + 3, db.arcR or 150) end, 110)
-  UI.Button("arcThin", "Smalare", function() FL.SetArcShape((db.arcW or 9) - 3, db.arcR or 150) end, 110, 130, true)
-  UI.Button("arcOut", "Längre ut", function() FL.SetArcShape(db.arcW or 9, (db.arcR or 150) + 15) end, 110)
-  UI.Button("arcIn", "Närmare", function() FL.SetArcShape(db.arcW or 9, (db.arcR or 150) - 15) end, 110, 130, true)
-  UI.Small(string.format("Bågarna: %d px breda, %d px från karaktären. Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd).", db.arcW or 9, db.arcR or 150))
+  UI.Button("arcWide", "Bredare", function() FL.SetArcShape((db.arcW or 12) + 3, db.arcR or 150) end, 110)
+  UI.Button("arcThin", "Smalare", function() FL.SetArcShape((db.arcW or 12) - 3, db.arcR or 150) end, 110, 130, true)
+  UI.Button("arcOut", "Längre ut", function() FL.SetArcShape(db.arcW or 12, (db.arcR or 150) + 15) end, 110)
+  UI.Button("arcIn", "Närmare", function() FL.SetArcShape(db.arcW or 12, (db.arcR or 150) - 15) end, 110, 130, true)
+  UI.Small(string.format("Bågarna: %d px breda (6–20), %d px från karaktären. Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd).", db.arcW or 12, db.arcR or 150))
   UI.Toggle("unitPanel", "Spelarram med partyt ovanför",
     "Nere till vänster: du med namn, hälsa och resurs. Är du i party staplas de andra precis ovanför, lite mindre. Klicka på en rad (även din egen) för att markera personen, t.ex. för att heala. Shift+dra flyttar, utanför strid.",
     function() return db.unitPanel ~= false end,
@@ -4718,9 +4718,16 @@ end)()
 -- lite mindre. Shift+dra flyttar, Shift+högerklick öppnar inställningarna.
 ------------------------------------------------------------------------
 ;(function() -- egen funktion (Lua tillåter max 200 variabler per funktion)
-local SEGS, SPAN = 40, math.rad(70)   -- 40 bitar, båge ±35°
+local HALF = math.rad(35)   -- bågen går ±35° från vågrätt
+local ARC_W = { 6, 9, 12, 16, 20 }   -- tjocklekar som finns som texturer (media\\arcL12.tga …)
 local function Radius() return db.arcR or 150 end
-local function Thick() return db.arcW or 9 end
+local function Thick()
+  local want, best = db.arcW or 12, 12
+  for _, w in ipairs(ARC_W) do
+    if math.abs(w - want) < math.abs(best - want) then best = w end
+  end
+  return best
+end
 local arcs, panel
 local POWER_COLOR = {
   [0] = { 0.25, 0.5, 1 },     -- mana
@@ -4736,37 +4743,36 @@ local function Frac(cur, max)
   return math.max(0, math.min(1, cur / max))
 end
 
--- En båge av små bitar. side = -1 vänster, 1 höger. Fylls nerifrån och upp.
+-- En båge = en lodrät StatusBar med en bågformad textur. Den fylls nerifrån
+-- och upp och tar emot hälsan direkt från spelet (fungerar även när Forever
+-- döljer siffrorna i strid). side = -1 vänster, 1 höger.
 local function MakeArc(parent, side)
-  local a = { segs = {}, side = side }
-  for i = 1, SEGS do
-    local t = parent:CreateTexture(nil, "ARTWORK")
-    t:SetColorTexture(1, 1, 1, 1)
-    local ang = -SPAN / 2 + SPAN * (i - 1) / (SEGS - 1)   -- nerifrån och upp
-    local x = side * Radius() * math.cos(ang)
-    local y = Radius() * math.sin(ang)
-    t:SetSize(Thick(), (Radius() * SPAN / SEGS) + 1.5)
-    t:SetPoint("CENTER", parent, "CENTER", x, y)
-    t:SetRotation(side * ang)
-    a.segs[i] = t
+  local W, k = Thick(), Radius() / 150
+  local path = "Interface\\AddOns\\FightLog\\media\\arc" .. (side < 0 and "L" or "R") .. W
+  local xmin = -(150 + W / 2)
+  local xmax = -(150 * math.cos(HALF) - W / 2)
+  local ymax = (150 + W / 2) * math.sin(HALF)
+  local bar = CreateFrame("StatusBar", nil, parent)
+  bar:SetOrientation("VERTICAL")
+  bar:SetStatusBarTexture(path)
+  bar:SetSize((xmax - xmin) * k, 2 * ymax * k)
+  if side < 0 then
+    bar:SetPoint("BOTTOMLEFT", parent, "CENTER", xmin * k, -ymax * k)
+  else
+    bar:SetPoint("BOTTOMRIGHT", parent, "CENTER", -xmin * k, -ymax * k)
   end
-  return a
-end
-
-local function PaintArc(a, frac, col, pulse)
-  local n = frac and math.floor(frac * SEGS + 0.5) or 0
-  for i, t in ipairs(a.segs) do
-    if i <= n then
-      t:SetVertexColor(col[1], col[2], col[3], pulse or 0.95)
-    else
-      t:SetVertexColor(0.1, 0.1, 0.12, 0.55)
-    end
-  end
+  bar:SetMinMaxValues(0, 1)
+  bar:SetValue(0)
+  local bg = bar:CreateTexture(nil, "BACKGROUND")
+  bg:SetTexture(path)
+  bg:SetAllPoints()
+  bg:SetVertexColor(0.08, 0.08, 0.1, 0.6)
+  return bar
 end
 
 local function CreateArcs()
   local f = CreateFrame("Frame", nil, UIParent)
-  f:SetSize(Radius() * 2 + 20, Radius() * 2)
+  f:SetSize(Radius() * 2 + 40, Radius() * 2)
   f:SetPoint("CENTER", UIParent, "CENTER", db.arcX or 0, db.arcY or -40)
   f:SetFrameStrata("BACKGROUND")
   f:EnableMouse(false)
@@ -4788,12 +4794,18 @@ local function UpdateArcs()
   -- som i spelet på bilden: syns i strid eller när något inte är fullt
   local fullHp = not hp or hp >= 0.999
   local fullPw = not pw or (pType == 1 and pw <= 0.001) or (pType ~= 1 and pw >= 0.999)
-  local show = db.arcsAlways or UnitAffectingCombat("player") or not fullHp or not fullPw
+  local show = db.arcsAlways ~= false or UnitAffectingCombat("player") or not fullHp or not fullPw
   if not show or UnitIsDeadOrGhost("player") then arcs:Hide() return end
-  local pulse
+  -- värdena går rakt in i barerna (även om spelet döljer siffrorna)
+  arcs.hp:SetMinMaxValues(0, UnitHealthMax("player"))
+  arcs.hp:SetValue(UnitHealth("player"))
+  arcs.pw:SetMinMaxValues(0, UnitPowerMax("player", pType))
+  arcs.pw:SetValue(UnitPower("player", pType))
+  local pulse = 0.95
   if hp and hp < 0.3 then pulse = 0.55 + 0.4 * math.abs(math.sin(GetTime() * 4)) end
-  PaintArc(arcs.hp, hp, HP_COLOR, pulse)
-  PaintArc(arcs.pw, pw, POWER_COLOR[pType] or POWER_COLOR[0])
+  arcs.hp:SetStatusBarColor(HP_COLOR[1], HP_COLOR[2], HP_COLOR[3], pulse)
+  local col = POWER_COLOR[pType] or POWER_COLOR[0]
+  arcs.pw:SetStatusBarColor(col[1], col[2], col[3], 0.95)
   arcs:Show()
 end
 
