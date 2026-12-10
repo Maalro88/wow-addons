@@ -3908,6 +3908,10 @@ local function SettingsKompass()
     db.compassAlpha = nextA
     FL.Refresh()
   end, 180, 224, true)
+  local sc = db.compassScale or 1
+  UI.Button("compassSmaller", "Mindre", function() FL.SetCompassScale(sc - 0.1) end, 100)
+  UI.Button("compassBigger", "Större", function() FL.SetCompassScale(sc + 0.1) end, 100, 120, true)
+  UI.Line(string.format("Storlek: %d %%", sc * 100 + 0.5), { 0.8, 0.8, 0.85 })
   UI.Small("Stil: klicka för att växla rak/böjd och orange/vit. Genomskinlighet gäller linjen, strecken och graderna – ikonerna (target, quests, kartnål) behåller sina färger.")
   UI.CardEnd()
 
@@ -4690,10 +4694,19 @@ local QUEST_TEX = {
   active = "Interface\\COMMON\\Indicator-Yellow",
 }
 
+-- Plats sparas i skärmens mått (oberoende av storleken), så baren står
+-- kvar på samma ställe när du gör den större eller mindre.
+local function PlaceCompass(f)
+  local sc = db.compassScale or 1
+  f:SetScale(sc)
+  f:ClearAllPoints()
+  f:SetPoint("TOP", UIParent, "TOP", (db.compassX or 0) / sc, -(db.compassY or 70) / sc)
+end
+
 local function CreateCompass()
   local f = CreateFrame("Frame", "FightLogCompass", UIParent)
   f:SetSize(COMPASS_W, 30)
-  f:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 70))
+  PlaceCompass(f)
   f:SetFrameStrata("MEDIUM")
   f:EnableMouse(false)
   -- Shift+dra för att flytta (musen fångas bara medan Shift hålls, annars går klick igenom)
@@ -4706,12 +4719,12 @@ local function CreateCompass()
     self.dragging = false
     FL.ShowGrid(false)
     FL.SnapToCenter(self)
-    local top = self:GetTop() or 0
-    local x = (self:GetLeft() or 0) + COMPASS_W / 2 - UIParent:GetWidth() / 2
+    local sc = self:GetScale()
+    local top = (self:GetTop() or 0) * sc
+    local x = ((self:GetLeft() or 0) + COMPASS_W / 2) * sc - UIParent:GetWidth() / 2
     db.compassY = math.floor(UIParent:GetTop() - top + 0.5)
     db.compassX = math.floor(x + 0.5)
-    self:ClearAllPoints()
-    self:SetPoint("TOP", UIParent, "TOP", db.compassX, -db.compassY)
+    PlaceCompass(self)
   end)
   f:HookScript("OnUpdate", function(self)
     local want = IsShiftKeyDown() or self.dragging
@@ -4721,10 +4734,6 @@ local function CreateCompass()
     end
   end)
   FL.HookSettingsClick(f, "Kompassbar")
-  if db.compassX then
-    f:ClearAllPoints()
-    f:SetPoint("TOP", UIParent, "TOP", db.compassX, -(db.compassY or 70))
-  end
   -- linjen: många korta bitar, så den kan vara rak eller böjd. Starkast i
   -- mitten, tonar ut mot kanterna (= bakom dig). Utseendet sätts i ApplyLook.
   f.line = {}
@@ -5040,11 +5049,14 @@ function FL.UpdateCompass()
 end
 
 function FL.ResetCompass()
-  if compass then
-    compass:ClearAllPoints()
-    db.compassX, db.compassY = nil, nil
-    compass:SetPoint("TOP", UIParent, "TOP", 0, -70)
-  end
+  db.compassX, db.compassY = nil, nil
+  if compass then PlaceCompass(compass) end
+end
+
+function FL.SetCompassScale(sc)
+  db.compassScale = math.max(0.6, math.min(1.8, sc))
+  if compass then PlaceCompass(compass) end
+  if FL.Refresh then FL.Refresh() end
 end
 end)()
 
