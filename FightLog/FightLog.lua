@@ -5316,6 +5316,22 @@ local function UnitRow(parent, unit, small)
   r:SetAttribute("type1", "target")
   r:RegisterForClicks("AnyUp")
   if unit ~= "player" then RegisterUnitWatch(r) end   -- party-rader syns bara när personen finns
+  -- raden fångar musen (klick = target), så Shift+dra och Shift+högerklick
+  -- skickas vidare till ramen den sitter i
+  r:RegisterForDrag("LeftButton")
+  r:SetScript("OnDragStart", function(self)
+    local p = self:GetParent()
+    local fn = p and p:GetScript("OnDragStart")
+    if fn and IsShiftKeyDown() then fn(p) end
+  end)
+  r:SetScript("OnDragStop", function(self)
+    local p = self:GetParent()
+    local fn = p and p:GetScript("OnDragStop")
+    if fn then fn(p) end
+  end)
+  r:HookScript("OnMouseUp", function(_, button)
+    if button == "RightButton" and IsShiftKeyDown() then FL.OpenSettingsAt("Spelarram") end
+  end)
 
   -- mörk bakgrund som bleknar åt höger
   local bg = r:CreateTexture(nil, "BACKGROUND", nil, -2)
