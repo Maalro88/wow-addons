@@ -4182,6 +4182,14 @@ local function CreateWindow()
     f.main[j] = b
     mx = mx + w + 6
   end
+  -- Guide (DropLog): öppnas bara härifrån, högerklick på KartHUD-knappen eller /guide
+  if _G.DropLog_ShowGuide or (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("DropLog", "Version")) then
+    local gb = TabButton("|TInterface\\Icons\\INV_Misc_Book_09:16:16:0:0:64:64:5:59:5:59|t  Guide", "GameFontNormalLarge", mx, -42, 30,
+      function() if _G.DropLog_ShowGuide then _G.DropLog_ShowGuide() end end)
+    gb.text:SetTextColor(0.55, 0.55, 0.6)
+    gb.line:Hide()
+    f.guideBtn = gb
+  end
   local sep1 = f:CreateTexture(nil, "ARTWORK")
   sep1:SetColorTexture(0.22, 0.22, 0.27, 1)
   sep1:SetPoint("TOPLEFT", 1, -73)

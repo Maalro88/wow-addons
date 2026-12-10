@@ -1,5 +1,5 @@
 ------------------------------------------------------------------------
--- Guide för DropLog + FightLog: visas när spelet startar (går att stänga av)
+-- Guide för DropLog + FightLog: öppnas bara när du vill (/fl » Guide, högerklick på KartHUD-knappen, /guide)
 -- och med /guide. Sidor till vänster, text till höger.
 ------------------------------------------------------------------------
 local W, H, NAV_W = 640, 460, 150
@@ -20,7 +20,7 @@ local PAGES = {
       B .. "DropLog|r loggar vad som droppar och var, vad det är värt och hur många kills du behöver till nästa nivå. Här finns också kart-HUD:en och låsta items.\n\n" ..
       O .. "FightLog|r tittar på dina fights och ger råd: vilken knapp du ska trycka, i vilken ordning, när buffar går ut och när du ska avbryta en caster. Det fungerar för alla klasser.\n\n" ..
       "Klicka på sidorna till vänster för att se vad allt gör och vilka kommandon som finns.\n\n" ..
-      GR .. "Guiden visas när spelet startar. Vill du inte se den: kryssa i rutan nere till vänster. Du öppnar den när som helst med|r " .. C("/guide") .. GR .. ".|r"
+      GR .. "Guiden öppnas aldrig av sig själv. Du hittar den i|r " .. C("/fl") .. GR .. " (knappen Guide uppe till höger), med högerklick på KartHUD-knappen vid minikartan, eller med|r " .. C("/guide") .. GR .. ".|r"
   end },
   { title = "DropLog", text = function()
     return B .. "DropLog – drops och värde|r\n\n" ..
@@ -229,7 +229,8 @@ local function Create()
   cb:SetPoint("BOTTOMLEFT", 10, 12)
   local cbText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   cbText:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-  cbText:SetText("Visa inte guiden när spelet startar")
+  cbText:SetText("")
+  cb:Hide()
   cb:SetScript("OnClick", function(self) DropLogDB.guideHide = self:GetChecked() and true or false end)
   f.cb = cb
 
@@ -270,12 +271,6 @@ ev:SetScript("OnEvent", function()
   local ver = (Ver("DropLog") or "") .. "/" .. (Ver("FightLog") or "")
   local newVer = DropLogDB.guideVer ~= ver
   DropLogDB.guideVer = ver
-  C_Timer.After(4, function()
-    if not DropLogDB.guideHide then
-      ShowGuide()
-    elseif newVer then
-      DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog|r: ny version (" .. ver:gsub("/", " · FightLog ") ..
-        ") – skriv |cffffffff/guide|r för att se vad som finns.")
-    end
-  end)
+  -- inget öppnas av sig självt: guiden finns under /fl (knappen Guide),
+  -- högerklick på KartHUD-knappen vid minikartan och /guide
 end)

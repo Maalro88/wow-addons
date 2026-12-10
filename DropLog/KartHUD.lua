@@ -266,7 +266,7 @@ local function CreateButton()
 
   b:SetScript("OnClick", function(_, mouse)
     if mouse == "RightButton" then
-      Print("Vänsterklick: visa/dölj · Shift + dra: flytta knappen · /hud hjälp för inställningar")
+      if _G.DropLog_ShowGuide then _G.DropLog_ShowGuide() end
     else
       HUD.Toggle()
     end
@@ -281,6 +281,7 @@ local function CreateButton()
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("KartHUD")
     GameTooltip:AddLine("Klick: stor genomskinlig karta mitt på skärmen", 1, 1, 1)
+    GameTooltip:AddLine("Högerklick: guiden (allt som finns och hur det används)", 1, 1, 1)
     GameTooltip:AddLine("Shift + dra: flytta knappen", 0.7, 0.7, 0.7)
     GameTooltip:AddLine("/hud hjälp – genomskinlighet, storlek, rotation", 0.7, 0.7, 0.7)
     GameTooltip:Show()

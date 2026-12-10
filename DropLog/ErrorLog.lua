@@ -44,11 +44,7 @@ local original = geterrorhandler and geterrorhandler()
 if seterrorhandler then
   seterrorhandler(function(msg, ...)
     local ok, e, isNew = pcall(Store, msg)
-    if ok and e and isNew and not shown[e.msg] and DEFAULT_CHAT_FRAME then
-      shown[e.msg] = true
-      DEFAULT_CHAT_FRAME:AddMessage(string.format("|cffff6666Fel i %s:|r %s |cff888888(sparat – /fel visar alla)|r",
-        e.addon or "?", tostring(msg):gsub("^Interface[\\/]AddOns[\\/]", ""):sub(1, 160)))
-    end
+    -- tyst: felen sparas bara, /fel visar dem
     if original then return original(msg, ...) end
   end)
 end
