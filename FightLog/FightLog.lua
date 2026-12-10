@@ -3667,6 +3667,8 @@ local function RenderSettings()
     db.compassFov = nextV
     FL.Refresh()
   end, 140)
+  UI.Button("compassReset", "Återställ placering", function() FL.ResetCompass() end, 160, 164, true)
+  UI.Small("Flytta baren: håll Shift och dra den dit du vill (utanför strid).")
   UI.Small("Hamnar markören för långt ut eller för nära mitten jämfört med var mobben står på skärmen? Klicka för att justera synfältet (70–110°).")
   UI.CardEnd()
 
@@ -4168,9 +4170,35 @@ local function XFor(rel) return COMPASS_W / 2 - (rel / math.pi) * (COMPASS_W / 2
 local function CreateCompass()
   local f = CreateFrame("Frame", "FightLogCompass", UIParent)
   f:SetSize(COMPASS_W, 30)
-  f:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 18))
+  f:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 70))
   f:SetFrameStrata("MEDIUM")
   f:EnableMouse(false)
+  -- Shift+dra för att flytta (musen fångas bara medan Shift hålls, annars går klick igenom)
+  f:SetMovable(true)
+  f:SetClampedToScreen(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self) self.dragging = true self:StartMoving() end)
+  f:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    self.dragging = false
+    local top = self:GetTop() or 0
+    local x = (self:GetLeft() or 0) + COMPASS_W / 2 - UIParent:GetWidth() / 2
+    db.compassY = math.floor(UIParent:GetTop() - top + 0.5)
+    db.compassX = math.floor(x + 0.5)
+    self:ClearAllPoints()
+    self:SetPoint("TOP", UIParent, "TOP", db.compassX, -db.compassY)
+  end)
+  f:HookScript("OnUpdate", function(self)
+    local want = IsShiftKeyDown() or self.dragging
+    if want ~= self.mouseOn and not InCombatLockdown() then
+      self:EnableMouse(want and true or false)
+      self.mouseOn = want
+    end
+  end)
+  if db.compassX then
+    f:ClearAllPoints()
+    f:SetPoint("TOP", UIParent, "TOP", db.compassX, -(db.compassY or 70))
+  end
   -- linjen: orange i mitten, tonar ut mot kanterna (= bakom dig)
   local function seg(fromX, toX, a1, a2)
     local t = f:CreateTexture(nil, "ARTWORK")
@@ -4366,7 +4394,8 @@ end
 function FL.ResetCompass()
   if compass then
     compass:ClearAllPoints()
-    compass:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 18))
+    db.compassX, db.compassY = nil, nil
+    compass:SetPoint("TOP", UIParent, "TOP", 0, -70)
   end
 end
 end
