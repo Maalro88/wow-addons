@@ -3349,6 +3349,99 @@ function FL.UpdateMacro(silent, pickup)
 end
 
 ------------------------------------------------------------------------
+-- Critter-macro: Tab hoppar över små djur (Rabbit, Squirrel …), och ett
+-- addon får inte ändra Tab. I stället en macro-knapp som tar ett litet djur
+-- nära dig. FightLog lär sig namnen på critters du ser (namnplatta, muspekare,
+-- target) och håller macron uppdaterad med de senast sedda.
+------------------------------------------------------------------------
+local CRITTER_MACRO = "Critter"
+local CRITTER_DEFAULT = { "Rabbit", "Squirrel", "Rat", "Hare", "Deer", "Prairie Dog", "Toad", "Chicken", "Sheep", "Cow" }
+
+local function IsCritter(unit)
+  if not UnitExists(unit) or UnitIsPlayer(unit) then return false end
+  local t = Safe(UnitCreatureType(unit))
+  if t == "Critter" or t == "Kritter" then return true end
+  local c = Safe(UnitClassification and UnitClassification(unit))
+  return c == "minus" and Safe(UnitLevel(unit)) == 1
+end
+
+function FL.NoteCritter(unit)
+  if not db or not IsCritter(unit) then return end
+  local name = Safe(UnitName(unit))
+  if not name or name == "" then return end
+  db.critters = db.critters or {}
+  local isNew = not db.critters[name]
+  db.critters[name] = time()
+  if isNew then FL.critterDirty = true end
+end
+
+-- Macrotext: "/tar [noexists] Namn" per rad – första som finns nära dig blir target.
+-- Senast sedda först, max 255 tecken.
+local function CritterMacroBody()
+  local names, seen = {}, {}
+  local learned = {}
+  for name, t in pairs(db.critters or {}) do learned[#learned + 1] = { name = name, t = t } end
+  table.sort(learned, function(a, b) return a.t > b.t end)
+  for _, e in ipairs(learned) do
+    if not seen[e.name] then seen[e.name] = true names[#names + 1] = e.name end
+  end
+  for _, n in ipairs(CRITTER_DEFAULT) do
+    if not seen[n] then seen[n] = true names[#names + 1] = n end
+  end
+  local body = "/cleartarget\n"
+  for _, n in ipairs(names) do
+    local line = "/tar [noexists] " .. n .. "\n"
+    if #body + #line > 255 then break end
+    body = body .. line
+  end
+  return body
+end
+
+function FL.UpdateCritterMacro(silent, pickup)
+  if not db then return end
+  if InCombatLockdown() then
+    if not silent then Print("Macron kan inte ändras i strid – försök igen efteråt.") end
+    return
+  end
+  local body = CritterMacroBody()
+  local index = GetMacroIndexByName(CRITTER_MACRO)
+  if index and index > 0 then
+    local _, _, oldBody = GetMacroInfo(index)
+    if oldBody ~= body then EditMacro(index, CRITTER_MACRO, nil, body) end
+    if not silent then Print("Critter-macron är uppdaterad.") end
+  else
+    if silent then return end   -- skapas bara när du ber om det
+    local _, perChar = GetNumMacros()
+    if perChar >= (MAX_CHARACTER_MACROS or 18) then
+      Print("Du har inga lediga karaktärs-macron kvar. Ta bort en i /macro och försök igen.")
+      return
+    end
+    index = CreateMacro(CRITTER_MACRO, "INV_MISC_QUESTIONMARK", body, true)
+    Print("Critter-macron skapad.")
+  end
+  FL.critterDirty = false
+  if pickup and index and index > 0 then
+    PickupMacro(index)
+    Print("Macron sitter på muspekaren – släpp den på en knapp och ge den en tangent.")
+  end
+end
+
+do
+  local cev = CreateFrame("Frame")
+  cev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+  cev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+  cev:RegisterEvent("PLAYER_TARGET_CHANGED")
+  cev:RegisterEvent("PLAYER_REGEN_ENABLED")
+  cev:SetScript("OnEvent", function(_, event, unit)
+    if event == "NAME_PLATE_UNIT_ADDED" then FL.NoteCritter(unit)
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then FL.NoteCritter("mouseover")
+    elseif event == "PLAYER_TARGET_CHANGED" then FL.NoteCritter("target") end
+    -- nytt namn lärt: uppdatera macron (bara om den finns, aldrig i strid)
+    if FL.critterDirty and not InCombatLockdown() then FL.UpdateCritterMacro(true) end
+  end)
+end
+
+------------------------------------------------------------------------
 -- Fönster /fl
 ------------------------------------------------------------------------
 StaticPopupDialogs["FIGHTLOG_RESET"] = {
@@ -3548,6 +3641,11 @@ local function RenderSettings()
       db.tabCritters = v
       Print(v and "Tab tar nu även små djur." or "Tab är tillbaka som vanligt.")
     end)
+  UI.Button("critterMacro", "Skapa critter-macro", function() FL.UpdateCritterMacro(false, true) end, 200)
+  local known = 0
+  for _ in pairs(db.critters or {}) do known = known + 1 end
+  UI.Small(string.format("Fungerar inte Tab på små djur i Forever? Macron \"Critter\" tar ett litet djur nära dig (Rabbit, Squirrel, Rat …). " ..
+    "Klicka, släpp den på en knapp och ge knappen en tangent. FightLog lär sig namnen på critters du ser och uppdaterar macron själv (%d inlärda).", known))
   UI.CardEnd()
 
   UI.CardStart("Rotations-macro (en knapp)", ACCENT)
