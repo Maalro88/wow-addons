@@ -4490,7 +4490,29 @@ function FL.ApplyFriendPlates(changed)
   local want = db.friendPlates ~= false and "1" or "0"
   -- av: rör bara om du stängde av den här (inte om du själv har dem på sedan tidigare)
   if want == "0" and not changed then return end
-  if get("nameplateShowFriends") ~= want then pcall(set, "nameplateShowFriends", want) end
+  -- olika spelversioner har olika namn; sätt alla som finns. "Bara namn"-lägen stängs av.
+  local diag = {}
+  for _, name in ipairs({ "nameplateShowFriends", "nameplateShowFriendlyPlayers", "nameplateShowFriendlyPets",
+      "nameplateShowFriendlyMinions" }) do
+    local okG, before = pcall(get, name)
+    if okG and before ~= nil then
+      local okS, err = true, nil
+      if before ~= want then okS, err = pcall(set, name, want) end
+      local _, after = pcall(get, name)
+      diag[name] = tostring(before) .. ">" .. tostring(after) .. (okS and "" or (" fel:" .. tostring(err)))
+    end
+  end
+  if want == "1" then
+    for _, name in ipairs({ "nameplateShowOnlyNames", "nameplateShowOnlyNameForFriendlyPlayerUnits" }) do
+      local okG, before = pcall(get, name)
+      if okG and before ~= nil then
+        if before ~= "0" then pcall(set, name, "0") end
+        local _, after = pcall(get, name)
+        diag[name] = tostring(before) .. ">" .. tostring(after)
+      end
+    end
+  end
+  db.friendPlatesDiag = diag   -- sparas så vi kan se vad spelet gick med på
 end
 do
   local cf = CreateFrame("Frame")
