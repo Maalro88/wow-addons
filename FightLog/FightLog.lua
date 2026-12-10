@@ -4595,12 +4595,19 @@ local function StyleFrame(plate)
   local hbg = f.hp:CreateTexture(nil, "BACKGROUND")
   hbg:SetAllPoints()
   hbg:SetColorTexture(0, 0, 0, 0.6)
+  -- mana/energi/rage ovanför hälsan, som i target-ramen
+  f.pw = CreateFrame("StatusBar", nil, f)
+  f.pw:SetSize(128, 3)
+  f.pw:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  local pbg = f.pw:CreateTexture(nil, "BACKGROUND")
+  pbg:SetAllPoints()
+  pbg:SetColorTexture(0, 0, 0, 0.6)
   styles[plate] = f
   return f
 end
 
 -- Fiender: porträtt till höger och rött underlägg (gult för neutrala).
--- Vänliga spelare: porträtt till vänster och blått underlägg.
+-- Vänliga spelare: porträtt till vänster och mörkt underlägg, som din egen ram.
 local PTINT = { red = { 0.55, 0.06, 0.05, 0.6 }, dark = { 0.05, 0.06, 0.1, 0.7 }, amber = { 0.5, 0.38, 0.05, 0.55 } }
 local function PlateLayout(f, mirror, tint)
   if f.mirror == mirror and f.tint == tint then return end
@@ -4623,9 +4630,11 @@ local function PlateLayout(f, mirror, tint)
   f.name:SetPoint("BOTTOM" .. side, f.ring, opp, 6 * sx, 1)
   f.level:ClearAllPoints()
   f.level:SetPoint(side == "LEFT" and "LEFT" or "RIGHT", f.name, opp, 5 * sx, 0)
+  f.pw:ClearAllPoints()
+  f.pw:SetPoint("TOP" .. side, f.ring, opp, 6 * sx, -1)
   f.hp:ClearAllPoints()
-  f.hp:SetPoint("TOP" .. side, f.ring, opp, 6 * sx, -2)
-  if f.hp.SetReverseFill then f.hp:SetReverseFill(mirror) end
+  f.hp:SetPoint("TOP" .. side, f.pw, "BOTTOM" .. side, 0, -1)
+  if f.hp.SetReverseFill then f.hp:SetReverseFill(mirror) f.pw:SetReverseFill(mirror) end
 end
 
 function FL.StylePlate(unit, plate, combo)
@@ -4661,6 +4670,11 @@ function FL.StylePlate(unit, plate, combo)
   else f.hp:SetStatusBarColor(1, 0.38, 0.15) end
   f.hp:SetMinMaxValues(0, UnitHealthMax(unit))
   f.hp:SetValue(UnitHealth(unit))
+  local pType = Safe(UnitPowerType(unit)) or 0
+  local pc = (pType == 1 and { 0.9, 0.2, 0.2 }) or (pType == 3 and { 1, 0.85, 0.2 }) or { 0.25, 0.5, 1 }
+  f.pw:SetStatusBarColor(pc[1], pc[2], pc[3])
+  f.pw:SetMinMaxValues(0, UnitPowerMax(unit, pType))
+  f.pw:SetValue(UnitPower(unit, pType))
   local guid = Safe(UnitGUID(unit))
   if f.guid ~= guid then
     f.guid = guid
