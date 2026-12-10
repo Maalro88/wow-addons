@@ -3918,9 +3918,35 @@ local function SettingsKompass()
   ShowToggle("quests", "Quests", "? = lämna in, ! = ny quest, gul prick = pågående mål. Den du tittar mot får namn och avstånd. Bara inom ~550 m.")
   ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd.")
   ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
+  ShowToggle("degrees", "Grader och NO/SO/SV/NV", "Grader var 15:e (medurs från norr, 90 = öster) och mellanväderstrecken mellan N, Ö, S och V.")
   UI.Toggle("distYards", "Avstånd i yards (annars meter)", nil,
     function() return db.distYards == true end,
     function(v) db.distYards = v end)
+  UI.CardEnd()
+
+  UI.CardStart("Utseende", ACCENT)
+  local STYLES = {
+    { "rak", "Rak · orange" }, { "vit", "Rak · vit" },
+    { "bojd", "Böjd · orange" }, { "bojdvit", "Böjd · vit" },
+  }
+  local curS = db.compassStyle or "rak"
+  local label = STYLES[1][2]
+  for _, st in ipairs(STYLES) do if st[1] == curS then label = st[2] end end
+  UI.Button("compassStyle", "Stil: " .. label, function()
+    local nextS = STYLES[1][1]
+    for i, st in ipairs(STYLES) do if st[1] == curS then nextS = STYLES[i % #STYLES + 1][1] end end
+    db.compassStyle = nextS
+    FL.Refresh()
+  end, 200)
+  local A = db.compassAlpha or 1
+  UI.Button("compassAlpha", string.format("Linjen: %d %% synlig", A * 100 + 0.5), function()
+    local choices = { 1, 0.75, 0.5, 0.3 }
+    local nextA = choices[1]
+    for i, v in ipairs(choices) do if math.abs(v - A) < 0.01 then nextA = choices[i % #choices + 1] end end
+    db.compassAlpha = nextA
+    FL.Refresh()
+  end, 180, 224, true)
+  UI.Small("Stil: klicka för att växla rak/böjd och orange/vit. Genomskinlighet gäller linjen, strecken och graderna – ikonerna (target, quests, kartnål) behåller sina färger.")
   UI.CardEnd()
 
   UI.CardStart("Placering", ACCENT)
@@ -4470,6 +4496,18 @@ function FL.TargetAngle()
 end
 
 local function XFor(rel) return COMPASS_W / 2 - (rel / math.pi) * (COMPASS_W / 2) end
+-- Böjd stil: kanterna (= bakom dig) ligger lägre än mitten, som en båge
+local function Curved() return db.compassStyle == "bojd" or db.compassStyle == "bojdvit" end
+local function YAt(x)
+  if not Curved() then return 0 end
+  local n = (x - COMPASS_W / 2) / (COMPASS_W / 2)
+  return -26 * n * n
+end
+local function YFor(rel) return YAt(XFor(rel)) end
+local function LineColor()
+  if db.compassStyle == "vit" or db.compassStyle == "bojdvit" then return 0.92, 0.94, 0.97 end
+  return 1, 0.45, 0.15
+end
 
 -- Quests på kartan du står på: dina (pågående / klara att lämna in) och nya att ta.
 -- Läses om varje sekund. kind: "turnin" (?), "active" (prick), "new" (!)
@@ -4552,27 +4590,29 @@ local function CreateCompass()
     f:ClearAllPoints()
     f:SetPoint("TOP", UIParent, "TOP", db.compassX, -(db.compassY or 70))
   end
-  -- linjen: orange i mitten, tonar ut mot kanterna (= bakom dig)
-  local function seg(fromX, toX, a1, a2)
+  -- linjen: många korta bitar, så den kan vara rak eller böjd. Starkast i
+  -- mitten, tonar ut mot kanterna (= bakom dig). Utseendet sätts i ApplyLook.
+  f.line = {}
+  for i = 1, 64 do
     local t = f:CreateTexture(nil, "ARTWORK")
     t:SetColorTexture(1, 1, 1, 1)
-    t:SetPoint("LEFT", f, "LEFT", fromX, 0)
-    t:SetSize(toX - fromX, 3)
-    if t.SetGradient and CreateColor then
-      t:SetGradient("HORIZONTAL", CreateColor(1, 0.45, 0.15, a1), CreateColor(1, 0.45, 0.15, a2))
-    else
-      t:SetVertexColor(1, 0.45, 0.15, (a1 + a2) / 2)
-    end
+    f.line[i] = t
   end
-  seg(0, COMPASS_W / 2, 0.15, 0.9)
-  seg(COMPASS_W / 2, COMPASS_W, 0.9, 0.15)
   -- streck: rakt fram (stort), 90° åt sidorna (små)
+  f.ticks = {}
   for _, p in ipairs({ { 0.5, 12 }, { 0.25, 7 }, { 0.75, 7 } }) do
     local t = f:CreateTexture(nil, "OVERLAY")
-    t:SetColorTexture(1, 1, 1, p[2] > 10 and 0.9 or 0.5)
+    t:SetColorTexture(1, 1, 1, 1)
     t:SetSize(2, p[2])
-    t:SetPoint("CENTER", f, "LEFT", COMPASS_W * p[1], 0)
+    f.ticks[#f.ticks + 1] = { t = t, x = COMPASS_W * p[1], a = p[2] > 10 and 0.9 or 0.5 }
   end
+  -- liten pil överst i mitten (böjd stil): "här tittar du"
+  f.top = f:CreateTexture(nil, "OVERLAY")
+  f.top:SetTexture("Interface\\Minimap\\MinimapArrow")
+  f.top:SetDesaturated(true)
+  f.top:SetSize(16, 16)
+  f.top:SetRotation(math.pi)
+  f.top:SetPoint("BOTTOM", f, "LEFT", COMPASS_W / 2, 6)
   -- väderstreck
   f.dirs = {}
   for i, d in ipairs({ "N", "V", "S", "Ö" }) do
@@ -4581,6 +4621,17 @@ local function CreateCompass()
     fs:SetText(d)
     fs:SetTextColor(d == "N" and 1 or 0.85, d == "N" and 0.3 or 0.85, d == "N" and 0.3 or 0.85)
     f.dirs[i] = { fs = fs, angle = (i - 1) * math.pi / 2 }   -- N = 0, V = 90°, S = 180°, Ö = 270° (moturs)
+  end
+  -- grader var 15:e (medurs från norr, som en riktig kompass) + NO/SO/SV/NV
+  f.degs = {}
+  for deg = 15, 345, 15 do
+    if deg % 90 ~= 0 then
+      local fs = f:CreateFontString(nil, "OVERLAY")
+      local inter = ({ [45] = "NO", [135] = "SO", [225] = "SV", [315] = "NV" })[deg]
+      fs:SetFont(STANDARD_TEXT_FONT, inter and 10 or 8, "OUTLINE")
+      fs:SetText(inter or tostring(deg))
+      f.degs[#f.degs + 1] = { fs = fs, angle = math.rad(360 - deg), inter = inter }
+    end
   end
   -- fiender som slåss mot dig: små röda prickar
   f.enemies = {}
@@ -4655,13 +4706,51 @@ function FL.UpdateCompass()
   end
   compass = compass or CreateCompass()
   local facing = Facing()
+  -- utseende (rak/böjd, orange/vit, genomskinlighet) – byggs om när något ändras
+  local look = (db.compassStyle or "rak") .. (db.compassAlpha or 1)
+  if compass.look ~= look then
+    compass.look = look
+    local cr, cg, cb = LineColor()
+    local A = db.compassAlpha or 1
+    local N = #compass.line
+    for i, t in ipairs(compass.line) do
+      local x1, x2 = (i - 1) * COMPASS_W / N, i * COMPASS_W / N
+      local y1, y2 = YAt(x1), YAt(x2)
+      local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+      t:ClearAllPoints()
+      t:SetSize(len + 0.6, 3)
+      t:SetPoint("CENTER", compass, "LEFT", (x1 + x2) / 2, (y1 + y2) / 2)
+      t:SetRotation(math.atan2(y2 - y1, x2 - x1))
+      local mid = 1 - math.abs(((x1 + x2) / 2 - COMPASS_W / 2) / (COMPASS_W / 2))
+      t:SetVertexColor(cr, cg, cb, (0.15 + 0.75 * mid) * A)
+    end
+    for _, k in ipairs(compass.ticks) do
+      k.t:ClearAllPoints()
+      k.t:SetPoint("CENTER", compass, "LEFT", k.x, YAt(k.x))
+      k.t:SetVertexColor(1, 1, 1, k.a * A)
+    end
+    compass.top:SetShown(Curved())
+    compass.top:SetVertexColor(cr, cg, cb, 0.95)
+  end
+  -- grader och mellanväderstreck
+  for _, d in ipairs(compass.degs) do
+    if Want("degrees") and facing then
+      local rel = NormAngle(d.angle - facing)
+      d.fs:ClearAllPoints()
+      d.fs:SetPoint("BOTTOM", compass, "LEFT", XFor(rel), YFor(rel) + 4)
+      d.fs:SetTextColor(0.85, 0.87, 0.9, (1 - math.abs(rel) / math.pi * 0.8) * (d.inter and 1 or 0.75) * (db.compassAlpha or 1))
+      d.fs:Show()
+    else
+      d.fs:Hide()
+    end
+  end
 
   -- väderstreck
   for _, d in ipairs(compass.dirs) do
     if Want("dirs") and facing then
       local rel = NormAngle(d.angle - facing)
       d.fs:ClearAllPoints()
-      d.fs:SetPoint("BOTTOM", compass, "LEFT", XFor(rel), 4)
+      d.fs:SetPoint("BOTTOM", compass, "LEFT", XFor(rel), YFor(rel) + 4)
       d.fs:SetAlpha(1 - math.abs(rel) / math.pi * 0.7)
       d.fs:Show()
     else
@@ -4681,7 +4770,7 @@ function FL.UpdateCompass()
           n = n + 1
           local t = EnemyDot(n)
           t:ClearAllPoints()
-          t:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+          t:SetPoint("CENTER", compass, "LEFT", XFor(rel), YFor(rel))
           t:SetAlpha(est and 0.45 or 0.9)
           t:Show()
         end
@@ -4698,7 +4787,7 @@ function FL.UpdateCompass()
       local rel, dist = MapPointAngle(wp.uiMapID, wp.position.x, wp.position.y)
       if rel then
         compass.pin:ClearAllPoints()
-        compass.pin:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+        compass.pin:SetPoint("CENTER", compass, "LEFT", XFor(rel), YFor(rel))
         compass.pinText:SetText(dist and FL.FormatDist(dist) or "")
         compass.pin:Show()
         compass.pinText:Show()
@@ -4728,7 +4817,7 @@ function FL.UpdateCompass()
         local size = q.kind == "active" and 10 or 16
         t:SetSize(size, size)
         t:ClearAllPoints()
-        t:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+        t:SetPoint("CENTER", compass, "LEFT", XFor(rel), YFor(rel))
         -- närmare = tydligare
         t:SetAlpha(1 - math.min(dist / QUEST_MAX_YD, 1) * 0.6)
         t:Show()
@@ -4767,7 +4856,7 @@ function FL.UpdateCompass()
     compass.glow:SetVertexColor(r, g, b)
     if rel then
       compass.marker:ClearAllPoints()
-      compass.marker:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+      compass.marker:SetPoint("CENTER", compass, "LEFT", XFor(rel), YFor(rel))
       compass.glow:ClearAllPoints()
       compass.glow:SetPoint("CENTER", compass.marker, "CENTER")
       compass.marker:SetAlpha(estimated and 0.6 or 1)
