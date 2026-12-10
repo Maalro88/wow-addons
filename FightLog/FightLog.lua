@@ -3514,7 +3514,11 @@ local function IsCritter(unit)
   local t = Safe(UnitCreatureType(unit))
   if t == "Critter" or t == "Kritter" then return true end
   local c = Safe(UnitClassification and UnitClassification(unit))
-  return c == "minus" and Safe(UnitLevel(unit)) == 1
+  local lvl = Safe(UnitLevel(unit))
+  if c == "minus" and lvl == 1 then return true end
+  -- t.ex. Cow/Sheep kan räknas som "Beast" i Forever: nivå 1, neutral och inte någons husdjur
+  if lvl == 1 and Safe(UnitReaction(unit, "player")) == 4 and not UnitPlayerControlled(unit) then return true end
+  return false
 end
 
 function FL.NoteCritter(unit)
@@ -3522,9 +3526,13 @@ function FL.NoteCritter(unit)
   local name = Safe(UnitName(unit))
   if not name or name == "" then return end
   db.critters = db.critters or {}
-  local isNew = not db.critters[name]
   db.critters[name] = time()
-  if isNew then FL.critterDirty = true end
+  -- macron provar de senast sedda först (den rymmer bara ~12 namn),
+  -- så den uppdateras när ett annat djur blir det senast sedda
+  if FL.lastCritter ~= name then
+    FL.lastCritter = name
+    FL.critterDirty = true
+  end
 end
 
 -- Macrotext: "/tar [noexists] Namn" per rad – första som finns nära dig blir target.
@@ -3838,7 +3846,8 @@ local function RenderSettings()
   local known = 0
   for _ in pairs(db.critters or {}) do known = known + 1 end
   UI.Small(string.format("Fungerar inte Tab på små djur i Forever? Macron \"Critter\" tar ett litet djur nära dig (Rabbit, Squirrel, Rat …). " ..
-    "Klicka, släpp den på en knapp och ge knappen en tangent. FightLog lär sig namnen på critters du ser och uppdaterar macron själv (%d inlärda).", known))
+    "Klicka, släpp den på en knapp och ge knappen en tangent. FightLog lär sig namnen på critters du ser och uppdaterar macron själv (%d inlärda). " ..
+    "Tar den inte ett djur? Håll musen över djuret en gång – då hamnar det först i macron.", known))
   UI.CardEnd()
 
   UI.CardStart("Rotations-macro (en knapp)", ACCENT)
