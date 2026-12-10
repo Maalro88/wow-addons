@@ -1872,6 +1872,77 @@ function FL.BuffTimerEnd(name)
   return t and t.expires
 end
 
+------------------------------------------------------------------------
+-- Rutnät medan du flyttar något (Shift+dra) + snäpp mot mitten av skärmen
+------------------------------------------------------------------------
+do
+  local GRID_STEP, SNAP = 32, 16
+  local grid
+
+  local function Line(parent, horiz, pos, center)
+    local t = parent:CreateTexture(nil, "BACKGROUND")
+    if center then t:SetColorTexture(1, 0.55, 0.2, 0.9) else t:SetColorTexture(1, 1, 1, 0.12) end
+    if horiz then
+      t:SetHeight(center and 2 or 1)
+      t:SetPoint("LEFT", parent, "BOTTOMLEFT", 0, pos)
+      t:SetPoint("RIGHT", parent, "BOTTOMRIGHT", 0, pos)
+    else
+      t:SetWidth(center and 2 or 1)
+      t:SetPoint("TOP", parent, "TOPLEFT", pos, 0)
+      t:SetPoint("BOTTOM", parent, "BOTTOMLEFT", pos, 0)
+    end
+    return t
+  end
+
+  local function CreateGrid()
+    local g = CreateFrame("Frame", "FightLogGrid", UIParent)
+    g:SetAllPoints(UIParent)
+    g:SetFrameStrata("BACKGROUND")
+    g:EnableMouse(false)
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    local cx, cy = w / 2, h / 2
+    -- linjer ut från mitten åt båda håll, så mittlinjerna alltid ligger på rutnätet
+    for x = cx % GRID_STEP, w, GRID_STEP do
+      if math.abs(x - cx) > 1 then Line(g, false, x) end
+    end
+    for y = cy % GRID_STEP, h, GRID_STEP do
+      if math.abs(y - cy) > 1 then Line(g, true, y) end
+    end
+    Line(g, false, cx, true)
+    Line(g, true, cy, true)
+    g:Hide()
+    return g
+  end
+
+  -- Visas automatiskt medan något av FightLogs fönster dras
+  function FL.ShowGrid(on)
+    if on then
+      grid = grid or CreateGrid()
+      grid:Show()
+    elseif grid then
+      grid:Hide()
+    end
+  end
+
+  -- Ligger ramens mitt nära skärmens mittlinje (lodrät eller vågrät) fastnar den där
+  function FL.SnapToCenter(f)
+    local s = f:GetScale()
+    local left, bottom, w, h = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()
+    if not left or not bottom then return end
+    local pw, ph = UIParent:GetWidth() / s, UIParent:GetHeight() / s
+    local dx = pw / 2 - (left + w / 2)
+    local dy = ph / 2 - (bottom + h / 2)
+    local snapped = false
+    if math.abs(dx) <= SNAP / s then left = left + dx snapped = true end
+    if math.abs(dy) <= SNAP / s then bottom = bottom + dy snapped = true end
+    if snapped then
+      f:ClearAllPoints()
+      f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+    end
+    return snapped
+  end
+end
+
 local function CreateBuffBars()
   local f = CreateFrame("Frame", "FightLogBuffBars", UIParent)
   f:SetSize(BAR_W + BAR_H + 4, BAR_H)
@@ -1883,12 +1954,15 @@ local function CreateBuffBars()
   f:SetScript("OnDragStart", function(self)
     if IsShiftKeyDown() or self.unlocked then
       self.dragging = true
+      FL.ShowGrid(true)
       self:StartMoving()
     end
   end)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     self.dragging = false
+    FL.ShowGrid(false)
+    FL.SnapToCenter(self)
     -- sparas från nederkanten: Sealen (kortast tid) ligger längst ner och står still
     db.barPos2 = { x = self:GetLeft(), y = self:GetBottom() }
     self:ClearAllPoints()
@@ -2251,9 +2325,11 @@ local function CreateQueueFrame()
   f:SetMovable(true)
   f:EnableMouse(false)   -- klick går igenom; /fl flytta låser upp
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStart", function(self) FL.ShowGrid(true) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
+    FL.ShowGrid(false)
+    FL.SnapToCenter(self)
     local point, _, relPoint, x, y = self:GetPoint()
     db.qPos = { point, relPoint, x, y }
   end)
@@ -3668,7 +3744,7 @@ local function RenderSettings()
     FL.Refresh()
   end, 140)
   UI.Button("compassReset", "Återställ placering", function() FL.ResetCompass() end, 160, 164, true)
-  UI.Small("Flytta baren: håll Shift och dra den dit du vill (utanför strid).")
+  UI.Small("Flytta baren: håll Shift och dra den dit du vill (utanför strid). Ett rutnät visas medan du drar, och nära mittlinjen fastnar den exakt i mitten.")
   UI.Small("Hamnar markören för långt ut eller för nära mitten jämfört med var mobben står på skärmen? Klicka för att justera synfältet (70–110°).")
   UI.CardEnd()
 
@@ -4177,10 +4253,12 @@ local function CreateCompass()
   f:SetMovable(true)
   f:SetClampedToScreen(true)
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", function(self) self.dragging = true self:StartMoving() end)
+  f:SetScript("OnDragStart", function(self) self.dragging = true FL.ShowGrid(true) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     self.dragging = false
+    FL.ShowGrid(false)
+    FL.SnapToCenter(self)
     local top = self:GetTop() or 0
     local x = (self:GetLeft() or 0) + COMPASS_W / 2 - UIParent:GetWidth() / 2
     db.compassY = math.floor(UIParent:GetTop() - top + 0.5)
