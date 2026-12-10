@@ -206,6 +206,7 @@ function HUD.Toggle()
   if active then Disable() else Enable() end
 end
 KartHUD_Toggle = HUD.Toggle   -- för tangentbindningen
+function HUD.IsActive() return active end   -- FightLogs kompassbar visas när HUD:en är på
 
 -- Ändra en inställning medan HUD:en är på: slå av och på igen
 local function Reapply()

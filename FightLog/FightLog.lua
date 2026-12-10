@@ -3652,6 +3652,9 @@ local function RenderSettings()
   ShowToggle("enemies", "Fiender som slåss mot dig", "Små röda prickar – så du ser om någon kommer bakifrån.")
   ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
   ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd i yards.")
+  UI.Toggle("compassWithHud", "Visa baren när kart-HUD:en är på (Shift+N)", "Kompassbaren kommer upp automatiskt tillsammans med kartan mitt på skärmen och försvinner när du stänger den.",
+    function() return db.compassWithHud ~= false end,
+    function(v) db.compassWithHud = v end)
   UI.Toggle("compassAlways", "Visa baren hela tiden (även utan target)", nil,
     function() return db.compassAlways == true end,
     function(v) db.compassAlways = v end)
@@ -4241,7 +4244,9 @@ function FL.UpdateCompass()
     return
   end
   local hasTarget = UnitExists("target") and not UnitIsUnit("target", "player")
-  local alwaysShow = Want("dirs") and db.compassAlways
+  -- Kart-HUD:en (Shift+N i DropLog) på = kompassbaren kommer upp med den
+  local hudOn = db.compassWithHud ~= false and KartHUD and KartHUD.IsActive and KartHUD.IsActive()
+  local alwaysShow = db.compassAlways or hudOn
   local showAny = (hasTarget and Want("target")) or UnitAffectingCombat("player") or alwaysShow
     or (Want("pin") and C_Map and C_Map.HasUserWaypoint and C_Map.HasUserWaypoint())
   if not showAny then
