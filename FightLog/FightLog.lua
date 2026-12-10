@@ -4846,7 +4846,15 @@ end
 local function PaintRow(r)
   local u = r.unit
   if not UnitExists(u) then return end
-  local name = Safe(UnitName(u)) or ""
+  -- hela namnet som spelets egen ram visar det (t.ex. med titel/efternamn)
+  local name
+  if u == "player" and PlayerName and PlayerName.GetText then
+    local ok, t = pcall(PlayerName.GetText, PlayerName)
+    name = ok and Safe(t)
+  end
+  if not name or name == "" then name = Safe(UnitPVPName and UnitPVPName(u)) end
+  if not name or name == "" then name = Safe(GetUnitName and GetUnitName(u, true)) end
+  if not name or name == "" then name = Safe(UnitName(u)) or "" end
   local _, class = UnitClass(u)
   local cc = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
   r.name:SetText(name)
