@@ -1,4 +1,6 @@
 -- DropLog: loggar loot per källa (mob, kista/nod, fiske) + plats,
+-- Forever kan ge "hemliga" värden för andra enheter: de går inte att jämföra eller räkna med
+local function SafeV(v) if issecretvalue and issecretvalue(v) then return nil end return v end
 -- visar droprate och delar data med guild/grupp som också har DropLog.
 local ADDON = ...
 local DL = {}
@@ -177,7 +179,7 @@ local function MarkEngaged(unit)
   if kind ~= "mob" then return end
   if UnitAffectingCombat("player") or UnitAffectingCombat(unit) then
     damaged[guid] = GetTime()
-    names[guid] = UnitName(unit)
+    names[guid] = SafeV(UnitName(unit))
   end
 end
 DL.MarkEngaged = MarkEngaged
@@ -186,7 +188,7 @@ local function CheckDeath(unit)
   if not unit or not UnitExists(unit) or not UnitIsDead(unit) then return end
   local guid = UnitGUID(unit)
   if damaged[guid] and not (UnitIsTapDenied and UnitIsTapDenied(unit)) then
-    DL.CountKill(guid, UnitName(unit))
+    DL.CountKill(guid, SafeV(UnitName(unit)))
   end
 end
 DL.CheckDeath = CheckDeath
@@ -277,7 +279,7 @@ local function OnXPUpdate()
     local guid = UnitGUID("target")
     local key, kind = KeyFromGUID(guid)
     if kind == "mob" then
-      DL.CountKill(guid, UnitName("target"), true)   -- XP från den = din kill
+      DL.CountKill(guid, SafeV(UnitName("target")), true)   -- XP från den = din kill
       RecordXP(key, base, before.lvl)
       return
     end
@@ -353,8 +355,8 @@ end
 local function NameFor(guid, kind, id)
   if kind == "mob" then
     if names[guid] then return names[guid] end
-    if UnitGUID("target") == guid then return UnitName("target") end
-    if UnitGUID("mouseover") == guid then return UnitName("mouseover") end
+    if SafeV(UnitGUID("target")) == guid then return SafeV(UnitName("target")) end
+    if SafeV(UnitGUID("mouseover")) == guid then return SafeV(UnitName("mouseover")) end
     return "NPC " .. id
   end
   if lastCast and GetTime() - lastCast.t < 15 then return lastCast.name end
@@ -1694,7 +1696,7 @@ function DL.UpdateTargetBox()
 
   DL.box = DL.box or CreateTargetBox()
   local f, d = DL.box, Denom(all)
-  f.title:SetText(UnitName(unit) or all.name or "?")
+  f.title:SetText(SafeV(UnitName(unit)) or all.name or "?")
 
   local list = all.players > 0 and SortedItems(all) or {}
   if all.players == 0 then

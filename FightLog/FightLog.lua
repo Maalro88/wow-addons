@@ -169,9 +169,9 @@ local function SetPrimary(unit)
   if not NpcID(guid) then return end
   fight.primary = guid
   fight.npc = NpcID(guid)
-  fight.mob = UnitName(unit)
+  fight.mob = Safe(UnitName(unit))
   fight.mlvl = Safe(UnitLevel(unit))
-  local cls = UnitClassification(unit)
+  local cls = Safe(UnitClassification(unit))
   fight.elite = (cls == "elite" or cls == "rareelite" or cls == "worldboss") or nil
   local pct, max = HealthPct(unit)
   -- max 100 = spelet visar bara procent, inte riktigt liv: ingen DPS då
@@ -1188,11 +1188,11 @@ function FL.NoteEnemyCast(unit, spellID)
     if low:find(w) then heal = true break end
   end
   db.mobSpells = db.mobSpells or {}
-  local m = db.mobSpells[npc] or { name = UnitName(unit), spells = {} }
+  local m = db.mobSpells[npc] or { name = Safe(UnitName(unit)), spells = {} }
   local s = m.spells[name] or { n = 0, heal = heal, id = Safe(spellID) }
   s.n = s.n + 1
   m.spells[name] = s
-  m.name = UnitName(unit) or m.name
+  m.name = Safe(UnitName(unit)) or m.name
   db.mobSpells[npc] = m
 end
 
@@ -1207,18 +1207,18 @@ function FL.NoteEnemy(unit)
   if not npc then return end
   db.mobSpells = db.mobSpells or {}
   local m = db.mobSpells[npc] or { spells = {} }
-  m.name = UnitName(unit) or m.name
+  m.name = Safe(UnitName(unit)) or m.name
   local lvl = Safe(UnitLevel(unit))
   if lvl and lvl > 0 then
     m.lvlMin = math.min(m.lvlMin or lvl, lvl)
     m.lvlMax = math.max(m.lvlMax or lvl, lvl)
   end
-  local cls = UnitClassification(unit)
+  local cls = Safe(UnitClassification(unit))
   m.elite = (cls == "elite" or cls == "rareelite" or cls == "worldboss") or nil
   m.rare = (cls == "rare" or cls == "rareelite") or nil
   local maxMana = Safe(UnitPowerMax(unit, 0))
   if UnitPowerType(unit) == 0 and maxMana and maxMana > 0 then m.mana = true end
-  m.creature = UnitCreatureType(unit) or m.creature
+  m.creature = Safe(UnitCreatureType(unit)) or m.creature
   if guid and not seenGUID[guid] then
     seenGUID[guid] = true
     m.seen = (m.seen or 0) + 1
@@ -1254,7 +1254,7 @@ function FL.PrioritySuggestion()
     local npc = NpcID(guid)
     local score, why = EnemyPriority(npc)
     local hp, max = Safe(UnitHealth(unit)), Safe(UnitHealthMax(unit))
-    enemies[#enemies + 1] = { unit = unit, name = UnitName(unit), score = score, why = why,
+    enemies[#enemies + 1] = { unit = unit, name = Safe(UnitName(unit)), score = score, why = why,
       hp = (hp and max and max > 0) and hp / max or 1, isTarget = UnitIsUnit(unit, "target") }
   end
   consider("target")
@@ -2638,7 +2638,7 @@ function FL.RangeRow()
     icons[#icons + 1] = "|T" .. SpellIcon(a.id) .. ":16:16:0:0:64:64:5:59:5:59" .. tint .. "|t"
   end
   local colorCode = color == "red" and "|cffff5555" or color == "orange" and "|cffffaa33" or "|cff66ff77"
-  local who = friendly and ("|cff88ccff" .. (UnitName("target") or "") .. ":|r ") or ""
+  local who = friendly and ("|cff88ccff" .. (Safe(UnitName("target")) or "") .. ":|r ") or ""
   return who .. table.concat(dots, "") .. "  " .. colorCode .. text .. "|r   " .. table.concat(icons, " ")
 end
 
@@ -5036,7 +5036,7 @@ function FL.UpdateCompass()
     -- färg: röd = fiende, gul = neutral, grön = vän
     local r, g, b = 0.3, 1, 0.4
     if UnitCanAttack("player", "target") then
-      local reaction = UnitReaction("target", "player") or 2
+      local reaction = Safe(UnitReaction("target", "player")) or 2
       if reaction >= 4 then r, g, b = 1, 0.85, 0.2 else r, g, b = 1, 0.25, 0.2 end
     end
     local icon = GetRaidTargetIndex and GetRaidTargetIndex("target")
