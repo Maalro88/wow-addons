@@ -2652,7 +2652,7 @@ function FL.RangeRow(compact)
   end
   local colorCode = color == "red" and "|cffff5555" or color == "orange" and "|cffffaa33" or "|cff66ff77"
   if compact then
-    local short = color == "red" and "för långt" or text:gsub(" – kanten", "")
+    local short = color == "red" and "för långt" or (count == 3 and "max" or text)
     return table.concat(dots, "") .. " " .. colorCode .. short .. "|r"
   end
   -- prickarna visas på targeten: kö-rutan visar bara vad som når
@@ -5523,11 +5523,6 @@ local function RowLayout(r, mirror, tint)
   if r.hp.SetReverseFill then r.hp:SetReverseFill(mirror) r.pw:SetReverseFill(mirror) end
   r.text:ClearAllPoints()
   r.text:SetPoint("TOP" .. side, r.hp, "BOTTOM" .. side, 2 * sx, -1)
-  if r.range then
-    -- räckvidden ovanför hälsobaren i bortre änden (namnet står vid porträttet)
-    r.range:ClearAllPoints()
-    r.range:SetPoint("BOTTOM" .. opp, r.hp, "TOP" .. opp, 0, 3)
-  end
   if r.combo then
     -- prickarna under hälsobaren, i bortre änden (siffrorna står vid porträttet)
     for i, t in ipairs(r.combo) do
@@ -5718,13 +5713,23 @@ local function PaintRow(r)
     r.text:SetText("")
   end
   r.sel:SetShown(u ~= "target" and UnitIsUnit(u, "target") and true or false)
+  local cp = r.combo and UnitCanAttack("player", u) and TargetCombo()
   if r.range then
+    -- räckvidden på samma rad som kombopoängen, under hälsobaren:
+    -- efter kombopricken längst in, eller i bortre änden om du inte har kombopoäng
     local rt = FL.RangeOnTarget and FL.RangeOnTarget()
+    if rt then
+      local mirror = r.mirror and true or false
+      local opp = mirror and "LEFT" or "RIGHT"
+      local sx = mirror and -1 or 1
+      local x = cp and 80 or 0
+      r.range:ClearAllPoints()
+      r.range:SetPoint("TOP" .. opp, r.hp, "BOTTOM" .. opp, -sx * x, -2)
+    end
     r.range:SetText(rt or "")
     r.range:SetShown(rt and true or false)
   end
   if r.combo then
-    local cp = UnitCanAttack("player", u) and TargetCombo()
     for i, t in ipairs(r.combo) do
       if cp then
         t:SetTexture(i <= cp and "Interface\\COMMON\\Indicator-Red" or "Interface\\COMMON\\Indicator-Gray")
