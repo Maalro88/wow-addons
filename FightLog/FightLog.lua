@@ -4642,7 +4642,8 @@ function FL.StylePlate(unit, plate, combo)
   for i, t in ipairs(f.combo) do
     if cp then
       t:ClearAllPoints()
-      t:SetPoint("TOP" .. opp, f.hp, "BOTTOM" .. opp, -sx * (5 - i) * 13, -2)
+      -- alltid ifyllt från vänster, som man läser (1 poäng = prick längst till vänster)
+      t:SetPoint("TOP" .. opp, f.hp, "BOTTOM" .. opp, f.mirror and (i - 1) * 13 or -(5 - i) * 13, -2)
       t:SetTexture(i <= cp and "Interface\\COMMON\\Indicator-Red" or "Interface\\COMMON\\Indicator-Gray")
       t:SetAlpha(i <= cp and 1 or 0.4)
       t:Show()
@@ -5560,7 +5561,8 @@ local function RowLayout(r, mirror, tint)
     -- prickarna under hälsobaren, i bortre änden (siffrorna står vid porträttet)
     for i, t in ipairs(r.combo) do
       t:ClearAllPoints()
-      t:SetPoint("TOP" .. opp, r.hp, "BOTTOM" .. opp, -sx * (5 - i) * 14, -2)
+      -- alltid ifyllt från vänster, som man läser
+      t:SetPoint("TOP" .. opp, r.hp, "BOTTOM" .. opp, mirror and (i - 1) * 14 or -(5 - i) * 14, -2)
     end
   end
 end
