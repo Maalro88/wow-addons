@@ -6,8 +6,14 @@
 local MAX = 40
 local shown = {}
 
+-- Första addon i texten som inte är felloggen själv
 local function Addon(text)
-  return text and text:match("AddOns[\\/]([^\\/]+)[\\/]") or "okänt"
+  if not text then return "okänt" end
+  for path, name in text:gmatch("(AddOns[\\/]([^\\/]+)[\\/][^%]:]*)") do
+    if not path:find("ErrorLog") then return name end
+  end
+  -- "Lua Taint: FightLog" i spelets eget felmeddelande
+  return text:match("Lua Taint: ([%w_]+)") or "okänt"
 end
 
 local function Store(msg)
@@ -25,7 +31,7 @@ local function Store(msg)
   local stack = debugstack and debugstack(3, 12, 0) or ""
   local e = {
     msg = msg, stack = stack, count = 1,
-    addon = Addon(msg) ~= "okänt" and Addon(msg) or Addon(stack),
+    addon = Addon(stack) ~= "okänt" and Addon(stack) or Addon(msg),
     first = date and date("%Y-%m-%d %H:%M:%S") or "",
   }
   e.last = e.first

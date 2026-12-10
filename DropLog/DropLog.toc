@@ -2,7 +2,7 @@
 ## Title: |cff66ccffDropLog|r
 ## Notes: Loggar drops från mobs, kistor, noder och fiske med plats, visar droprate och delar data med guild/grupp. Kart-HUD med Shift+N. /droplog
 ## Author: Robin
-## Version: 1.5.0
+## Version: 1.5.1
 ## OptionalDeps: Auctionator
 ## SavedVariables: DropLogDB
 

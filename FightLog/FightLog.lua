@@ -4703,8 +4703,10 @@ local function PlateAngle(unit)
   local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
   if not ok or not plate or not plate:IsVisible() then return end
   if plate.IsForbidden and plate:IsForbidden() then return end
-  local x = plate:GetCenter()
-  if not x then return end
+  -- vissa namnplattor (t.ex. vänliga i instanser) får inte mätas: hoppa över dem
+  if plate.IsAnchoringRestricted and plate:IsAnchoringRestricted() then return end
+  local okC, x = pcall(plate.GetCenter, plate)
+  if not okC or not x or (issecretvalue and issecretvalue(x)) then return end
   local sx = x * plate:GetEffectiveScale()
   local half = WorldFrame:GetWidth() * WorldFrame:GetEffectiveScale() / 2
   local nx = (sx - half) / half                 -- -1 vänster kant … +1 höger kant
