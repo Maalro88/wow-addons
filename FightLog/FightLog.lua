@@ -2500,6 +2500,56 @@ local function SpellMaxRange(id)
   return Safe(maxR) or 0
 end
 
+-- Ungefärligt avstånd till targeten: Forever ger inte fiendernas position,
+-- så avståndet ringas in med spelets egna räckviddskoller – alla knappar på
+-- dina actionbars (når / når inte) plus interact-avstånden 10 och 28 yd.
+-- Returnerar lo, hi i yards (hi = nil: längre bort än allt du kan mäta med).
+function FL.TargetDistance()
+  if not UnitExists("target") or UnitIsUnit("target", "player") then return end
+  local lo, hi = 0, nil
+  local function near(y) if not hi or y < hi then hi = y end end
+  local function far(y) if y > lo then lo = y end end
+  local function check(n)
+    local ok, r = pcall(CheckInteractDistance, "target", n)
+    if ok then return Safe(r) end
+  end
+  local c3 = check(3)
+  if c3 == true or c3 == 1 then near(10) elseif c3 == false or c3 == 0 then far(10) end
+  local c4 = check(4)
+  if c4 == true or c4 == 1 then near(28) elseif c4 == false or c4 == 0 then far(28) end
+  for slot = 1, 120 do
+    if HasAction(slot) then
+      local kind, id = GetActionInfo(slot)
+      if kind == "spell" and id then
+        local mr = SpellMaxRange(id)
+        if mr > 0 and mr <= 100 then
+          local ok, r = pcall(IsActionInRange, slot)
+          r = ok and Safe(r)
+          if r == true or r == 1 then near(math.max(mr, 5))
+          elseif r == false or r == 0 then far(math.max(mr, 5)) end
+        end
+      end
+    end
+  end
+  if hi and lo >= hi then lo = 0 end
+  return lo, hi
+end
+
+-- Avstånd som text i meter (som spelets egen kartnål) eller yards
+function FL.FormatDist(yd)
+  if db and db.distYards then return string.format("%d yd", yd + 0.5) end
+  return string.format("%d m", yd * 0.9144 + 0.5)
+end
+
+function FL.FormatBand(lo, hi)
+  local f = db and db.distYards and 1 or 0.9144
+  local u = db and db.distYards and " yd" or " m"
+  if not lo then return "" end
+  if not hi then return string.format("> %d", lo * f + 0.5) .. u end
+  if lo <= 0 then return string.format("< %d", hi * f + 0.5) .. u end
+  return string.format("%d–%d", lo * f + 0.5, hi * f + 0.5) .. u
+end
+
 local DOT = {
   green = "|TInterface\\COMMON\\Indicator-Green:12:12|t",
   orange = "|TInterface\\COMMON\\Indicator-Yellow:12:12|t",
@@ -3735,6 +3785,10 @@ local function RenderSettings()
   ShowToggle("target", "Din target", "Röd = fiende, gul = neutral, grön = vän. Raid-ikonen om den har en. Svagare när den är utanför bild och riktningen räknas fram.")
   ShowToggle("names", "Targetens namn under markören")
   ShowToggle("enemies", "Fiender som slåss mot dig", "Små röda prickar – så du ser om någon kommer bakifrån.")
+  ShowToggle("arrow", "Pil och avstånd till targeten", "En pil under baren som pekar åt targeten (upp = rakt fram) och ungefärligt avstånd. Avståndet ringas in med dina knappars räckvidd, t.ex. \"10–28 m\".")
+  UI.Toggle("distYards", "Avstånd i yards (annars meter)", nil,
+    function() return db.distYards == true end,
+    function(v) db.distYards = v end)
   ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
   ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd i yards.")
   UI.Toggle("compassWithHud", "Visa baren när kart-HUD:en är på (Shift+N)", "Kompassbaren kommer upp automatiskt tillsammans med kartan mitt på skärmen och försvinner när du stänger den.",
@@ -4360,6 +4414,15 @@ local function CreateCompass()
   f.hint = f:CreateFontString(nil, "OVERLAY")
   f.hint:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
   f.hint:SetPoint("TOP", f, "BOTTOM", 0, -8)
+  -- pil till targeten (upp = rakt fram) med avstånd under
+  f.arrow = f:CreateTexture(nil, "OVERLAY")
+  f.arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
+  f.arrow:SetDesaturated(true)
+  f.arrow:SetSize(34, 34)
+  f.arrow:SetPoint("TOP", f, "BOTTOM", 0, -22)
+  f.dist = f:CreateFontString(nil, "OVERLAY")
+  f.dist:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+  f.dist:SetPoint("TOP", f, "BOTTOM", 0, -58)
   f:Hide()
   return f
 end
@@ -4441,7 +4504,7 @@ function FL.UpdateCompass()
       if rel then
         compass.pin:ClearAllPoints()
         compass.pin:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
-        compass.pinText:SetText(dist and string.format("%d yd", dist) or "")
+        compass.pinText:SetText(dist and FL.FormatDist(dist) or "")
         compass.pin:Show()
         compass.pinText:Show()
         pinShown = true
@@ -4490,12 +4553,34 @@ function FL.UpdateCompass()
       compass.marker:Hide()
       compass.glow:SetAlpha(0)
       compass.name:Hide()
-      compass.hint:SetText("|cffaaaaaa" .. (Safe(UnitName("target")) or "") .. " – riktning okänd (vänd dig mot den en gång)|r")
+      compass.hint:SetText("|cffaaaaaa" .. (Safe(UnitName("target")) or "") .. " – riktning okänd (ingen namnplatta syns)|r")
+    end
+    -- pilen + avståndet
+    if Want("arrow") then
+      if rel then
+        compass.arrow:SetRotation(rel)
+        compass.arrow:SetVertexColor(r, g, b)
+        compass.arrow:SetAlpha(estimated and 0.5 or 1)
+        compass.arrow:Show()
+      else
+        compass.arrow:Hide()
+      end
+      local lo, hi = FL.TargetDistance()
+      compass.dist:SetText(lo and FL.FormatBand(lo, hi) or "")
+      compass.dist:SetTextColor(r, g, b)
+      compass.dist:ClearAllPoints()
+      compass.dist:SetPoint("TOP", compass, "BOTTOM", 0, rel and -58 or -24)
+      compass.dist:Show()
+    else
+      compass.arrow:Hide()
+      compass.dist:Hide()
     end
   else
     compass.marker:Hide()
     compass.glow:SetAlpha(0)
     compass.name:Hide()
+    compass.arrow:Hide()
+    compass.dist:Hide()
   end
   compass:Show()
 end
