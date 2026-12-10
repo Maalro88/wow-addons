@@ -5388,6 +5388,29 @@ local function RowLayout(r, mirror, tint)
   if r.hp.SetReverseFill then r.hp:SetReverseFill(mirror) r.pw:SetReverseFill(mirror) end
   r.text:ClearAllPoints()
   r.text:SetPoint("TOP" .. side, r.hp, "BOTTOM" .. side, 2 * sx, -1)
+  if r.combo then
+    -- prickarna under hälsobaren, i bortre änden (siffrorna står vid porträttet)
+    for i, t in ipairs(r.combo) do
+      t:ClearAllPoints()
+      t:SetPoint("TOP" .. opp, r.hp, "BOTTOM" .. opp, -sx * (5 - i) * 14, -2)
+    end
+  end
+end
+
+local function TargetCombo()
+  local _, class = UnitClass("player")
+  local uses = class == "ROGUE" or (class == "DRUID" and Safe(UnitPowerType("player")) == 3)
+  if not uses then return end
+  local n
+  if GetComboPoints then
+    local ok, v = pcall(GetComboPoints, "player", "target")
+    if ok then n = Safe(v) end
+  end
+  if not n and Enum and Enum.PowerType and Enum.PowerType.ComboPoints then
+    local ok, v = pcall(UnitPower, "player", Enum.PowerType.ComboPoints)
+    if ok then n = Safe(v) end
+  end
+  return n or 0
 end
 
 local function UnitRow(parent, unit, small)
@@ -5465,6 +5488,15 @@ local function UnitRow(parent, unit, small)
   r.text:SetFont(STANDARD_TEXT_FONT, small and 8 or 9, "OUTLINE")
   r.text:SetTextColor(0.8, 0.8, 0.85)
   r.P, r.small = P, small
+  -- kombopoäng (Rogue, Druid i Cat Form) – bara i target-ramen
+  if unit == "target" then
+    r.combo = {}
+    for i = 1, 5 do
+      local t = r:CreateTexture(nil, "OVERLAY")
+      t:SetSize(12, 12)
+      r.combo[i] = t
+    end
+  end
   RowLayout(r, false, "dark")
   return r
 end
@@ -5544,6 +5576,18 @@ local function PaintRow(r)
     r.text:SetText("")
   end
   r.sel:SetShown(u ~= "target" and UnitIsUnit(u, "target") and true or false)
+  if r.combo then
+    local cp = UnitCanAttack("player", u) and TargetCombo()
+    for i, t in ipairs(r.combo) do
+      if cp then
+        t:SetTexture(i <= cp and "Interface\\COMMON\\Indicator-Red" or "Interface\\COMMON\\Indicator-Gray")
+        t:SetAlpha(i <= cp and 1 or 0.4)
+        t:Show()
+      else
+        t:Hide()
+      end
+    end
+  end
   if u ~= "player" then r:SetAlpha(UnitInRange and Safe(UnitInRange(u)) == false and 0.5 or 1) end
 end
 
