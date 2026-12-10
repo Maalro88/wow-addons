@@ -2173,7 +2173,7 @@ local function BuildRows(queue)
 
   -- 2b) Räckvidd till din target (fiende: attacker, vän: heals/buffar) – prickar + vad som når
   local rangeRow = FL.RangeRow and FL.RangeRow()
-  if rangeRow then rows[#rows + 1] = { rangeRow, GameFontHighlightSmall } end
+  if rangeRow then rows[#rows + 1] = { rangeRow, GameFontHighlightSmall, arrow = true } end
 
   -- 3) NÄSTA: de tre nästa knapptrycken var för sig (1, 2, 3) – även om det är
   --    samma attack – och resten av kön sammanfattad på en rad ("sedan: Wrath ×4")
@@ -2283,7 +2283,7 @@ function FL.UpdateQueueFrame(queue)
   end
   QF = QF or CreateQueueFrame()
   local rows = BuildRows(queue or {})
-  local y = 0
+  local y, arrowRow = 0, nil
   for i, r in ipairs(rows) do
     local fs = QF.lines[i]
     if not fs then
@@ -2298,9 +2298,27 @@ function FL.UpdateQueueFrame(queue)
     fs:SetPoint("TOPLEFT", QF, "TOPLEFT", 0, -y)
     fs:SetText(r[1])
     fs:Show()
+    if r.arrow then arrowRow = { fs = fs, y = y } end
     y = y + fs:GetStringHeight() + 4
   end
   for i = #rows + 1, #QF.lines do QF.lines[i]:Hide() end
+  -- liten pil efter räckviddsraden: åt vilket håll targeten är (upp = rakt fram)
+  if not QF.arrow then
+    QF.arrow = QF:CreateTexture(nil, "OVERLAY")
+    QF.arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
+    QF.arrow:SetSize(18, 18)
+  end
+  local rel, est
+  if arrowRow and FL.TargetAngle then rel, est = FL.TargetAngle() end
+  if rel then
+    QF.arrow:ClearAllPoints()
+    QF.arrow:SetPoint("LEFT", QF, "TOPLEFT", arrowRow.fs:GetStringWidth() + 6, -arrowRow.y - arrowRow.fs:GetStringHeight() / 2)
+    QF.arrow:SetRotation(rel)                 -- + = åt vänster (moturs)
+    QF.arrow:SetAlpha(est and 0.5 or 1)
+    QF.arrow:Show()
+  else
+    QF.arrow:Hide()
+  end
   QF:SetHeight(math.max(20, y))
   QF:SetShown(#rows > 0 or QF.unlocked)
 end
@@ -3616,6 +3634,37 @@ local function RenderSettings()
   end
   UI.CardEnd()
 
+  UI.CardStart("Kompassbar (uppe i mitten)", ACCENT)
+  UI.Toggle("compass", "Visa kompassbaren",
+    "En bar uppe i mitten som visar var saker är i förhållande till dit du tittar: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Visas när du har en target, slåss eller har en kartnål.",
+    function() return db.compass ~= false end,
+    function(v) db.compass = v end)
+  local function ShowToggle(key, label, desc)
+    UI.Toggle("compass_" .. key, label, desc,
+      function() return FL.CompassWant(key) end,
+      function(v)
+        db.compassShow = db.compassShow or {}
+        db.compassShow[key] = (not v) and false or nil
+      end)
+  end
+  ShowToggle("target", "Din target", "Röd = fiende, gul = neutral, grön = vän. Raid-ikonen om den har en. Svagare när den är utanför bild och riktningen räknas fram.")
+  ShowToggle("names", "Targetens namn under markören")
+  ShowToggle("enemies", "Fiender som slåss mot dig", "Små röda prickar – så du ser om någon kommer bakifrån.")
+  ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
+  ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd i yards.")
+  UI.Toggle("compassAlways", "Visa baren hela tiden (även utan target)", nil,
+    function() return db.compassAlways == true end,
+    function(v) db.compassAlways = v end)
+  UI.Button("compassFov", string.format("Synfält: %d°", db.compassFov or 90), function()
+    local choices = { 70, 80, 90, 100, 110 }
+    local cur, nextV = db.compassFov or 90, 70
+    for i, v in ipairs(choices) do if v == cur then nextV = choices[i % #choices + 1] end end
+    db.compassFov = nextV
+    FL.Refresh()
+  end, 140)
+  UI.Small("Hamnar markören för långt ut eller för nära mitten jämfört med var mobben står på skärmen? Klicka för att justera synfältet (70–110°).")
+  UI.CardEnd()
+
   UI.CardStart("Tab-target", BLUE)
   -- Tab hoppar över små djur (critters). Spelets inställningar: gammal Tab
   -- (närmast framför dig, allt du kan attackera) + namnplattor på "minor"-mobs.
@@ -4030,6 +4079,288 @@ function FL.UpdatePlates()
 end
 
 ------------------------------------------------------------------------
+-- Kompassbar uppe i mitten (som i Assassin's Creed): var din target är i
+-- förhållande till dit du tittar. Mitten = rakt fram, ut mot kanterna =
+-- åt sidan, längst ut = bakom dig.
+-- Forever ger inte addons fiendernas position, så riktningen läses från var
+-- targetens namnplatta syns på skärmen. När den är utanför bild (bakom dig)
+-- räknas den fram från hur mycket du har vridit dig sedan den syntes.
+------------------------------------------------------------------------
+local COMPASS_W = 520
+local compass
+local memory = {}          -- [guid] = { rel, facing, t } senast sedd riktning
+
+local function NormAngle(a)
+  a = a % (2 * math.pi)
+  if a > math.pi then a = a - 2 * math.pi end
+  return a
+end
+
+local function HalfFov()
+  -- spelets horisontella synfält (ungefär)
+  return math.rad((db and db.compassFov) or 90) / 2
+end
+
+local function Facing()
+  return GetPlayerFacing and Safe(GetPlayerFacing())
+end
+
+-- Vinkel till en enhet från var dess namnplatta syns (0 = mitt i bild, + = åt vänster), eller nil
+local function PlateAngle(unit)
+  if not C_NamePlate or not C_NamePlate.GetNamePlateForUnit then return end
+  local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+  if not ok or not plate or not plate:IsVisible() then return end
+  if plate.IsForbidden and plate:IsForbidden() then return end
+  local x = plate:GetCenter()
+  if not x then return end
+  local sx = x * plate:GetEffectiveScale()
+  local half = WorldFrame:GetWidth() * WorldFrame:GetEffectiveScale() / 2
+  local nx = (sx - half) / half                 -- -1 vänster kant … +1 höger kant
+  if nx < -1.2 or nx > 1.2 then return end
+  return -math.atan(nx * math.tan(HalfFov()))
+end
+
+-- Riktning till en enhet: syns den – läs av; annars räkna från senast sedd + hur du vridit dig
+local function UnitAngle(unit)
+  local guid = Safe(UnitGUID(unit))
+  local facing = Facing()
+  local rel = PlateAngle(unit)
+  if rel then
+    if guid then memory[guid] = { rel = rel, facing = facing, t = GetTime() } end
+    return rel, false
+  end
+  local m = guid and memory[guid]
+  if m and facing and m.facing and GetTime() - m.t < 120 then
+    return NormAngle(m.rel + (m.facing - facing)), true
+  end
+end
+
+-- Riktning till en punkt på kartan (kartnål)
+local function MapPointAngle(mapID, x, y)
+  if not (C_Map and C_Map.GetPlayerMapPosition and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return end
+  local me = C_Map.GetPlayerMapPosition(mapID, "player")
+  if not me then return end
+  local _, a = C_Map.GetWorldPosFromMapPos(mapID, me)
+  local _, b = C_Map.GetWorldPosFromMapPos(mapID, CreateVector2D(x, y))
+  local facing = Facing()
+  if not a or not b or not facing then return end
+  -- världskoordinater: x = norr, y = väster; GetPlayerFacing: 0 = norr, moturs
+  local bearing = math.atan2(b.y - a.y, b.x - a.x)
+  local dist = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+  return NormAngle(bearing - facing), dist
+end
+
+function FL.TargetAngle()
+  if not UnitExists("target") or UnitIsUnit("target", "player") then return end
+  return UnitAngle("target")
+end
+
+local function XFor(rel) return COMPASS_W / 2 - (rel / math.pi) * (COMPASS_W / 2) end
+
+local function CreateCompass()
+  local f = CreateFrame("Frame", "FightLogCompass", UIParent)
+  f:SetSize(COMPASS_W, 30)
+  f:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 18))
+  f:SetFrameStrata("MEDIUM")
+  f:EnableMouse(false)
+  -- linjen: orange i mitten, tonar ut mot kanterna (= bakom dig)
+  local function seg(fromX, toX, a1, a2)
+    local t = f:CreateTexture(nil, "ARTWORK")
+    t:SetColorTexture(1, 1, 1, 1)
+    t:SetPoint("LEFT", f, "LEFT", fromX, 0)
+    t:SetSize(toX - fromX, 3)
+    if t.SetGradient and CreateColor then
+      t:SetGradient("HORIZONTAL", CreateColor(1, 0.45, 0.15, a1), CreateColor(1, 0.45, 0.15, a2))
+    else
+      t:SetVertexColor(1, 0.45, 0.15, (a1 + a2) / 2)
+    end
+  end
+  seg(0, COMPASS_W / 2, 0.15, 0.9)
+  seg(COMPASS_W / 2, COMPASS_W, 0.9, 0.15)
+  -- streck: rakt fram (stort), 90° åt sidorna (små)
+  for _, p in ipairs({ { 0.5, 12 }, { 0.25, 7 }, { 0.75, 7 } }) do
+    local t = f:CreateTexture(nil, "OVERLAY")
+    t:SetColorTexture(1, 1, 1, p[2] > 10 and 0.9 or 0.5)
+    t:SetSize(2, p[2])
+    t:SetPoint("CENTER", f, "LEFT", COMPASS_W * p[1], 0)
+  end
+  -- väderstreck
+  f.dirs = {}
+  for i, d in ipairs({ "N", "V", "S", "Ö" }) do
+    local fs = f:CreateFontString(nil, "OVERLAY")
+    fs:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+    fs:SetText(d)
+    fs:SetTextColor(d == "N" and 1 or 0.85, d == "N" and 0.3 or 0.85, d == "N" and 0.3 or 0.85)
+    f.dirs[i] = { fs = fs, angle = (i - 1) * math.pi / 2 }   -- N = 0, V = 90°, S = 180°, Ö = 270° (moturs)
+  end
+  -- fiender som slåss mot dig: små röda prickar
+  f.enemies = {}
+  -- kartnål
+  f.pin = f:CreateTexture(nil, "OVERLAY", nil, 5)
+  f.pin:SetTexture("Interface\\Minimap\\Tracking\\None")
+  f.pin:SetSize(16, 16)
+  f.pinText = f:CreateFontString(nil, "OVERLAY")
+  f.pinText:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+  f.pinText:SetPoint("TOP", f.pin, "BOTTOM", 0, 0)
+  f.pinText:SetTextColor(1, 0.85, 0.3)
+  -- target
+  f.marker = f:CreateTexture(nil, "OVERLAY", nil, 7)
+  f.marker:SetSize(16, 16)
+  f.glow = f:CreateTexture(nil, "OVERLAY", nil, 6)
+  f.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+  f.glow:SetBlendMode("ADD")
+  f.glow:SetSize(40, 40)
+  f.name = f:CreateFontString(nil, "OVERLAY")
+  f.name:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  f.hint = f:CreateFontString(nil, "OVERLAY")
+  f.hint:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  f.hint:SetPoint("TOP", f, "BOTTOM", 0, -8)
+  f:Hide()
+  return f
+end
+
+local function EnemyDot(i)
+  local t = compass.enemies[i]
+  if not t then
+    t = compass:CreateTexture(nil, "OVERLAY", nil, 4)
+    t:SetTexture("Interface\\COMMON\\Indicator-Red")
+    t:SetSize(10, 10)
+    compass.enemies[i] = t
+  end
+  return t
+end
+
+-- Vad baren visar (Inställningar i /fl): db.compassShow[...] ~= false
+local function Want(key) return not (db.compassShow and db.compassShow[key] == false) end
+FL.CompassWant = Want
+
+function FL.UpdateCompass()
+  if not db then return end
+  if db.compass == false then
+    if compass then compass:Hide() end
+    return
+  end
+  local hasTarget = UnitExists("target") and not UnitIsUnit("target", "player")
+  local alwaysShow = Want("dirs") and db.compassAlways
+  local showAny = (hasTarget and Want("target")) or UnitAffectingCombat("player") or alwaysShow
+    or (Want("pin") and C_Map and C_Map.HasUserWaypoint and C_Map.HasUserWaypoint())
+  if not showAny then
+    if compass then compass:Hide() end
+    return
+  end
+  compass = compass or CreateCompass()
+  local facing = Facing()
+
+  -- väderstreck
+  for _, d in ipairs(compass.dirs) do
+    if Want("dirs") and facing then
+      local rel = NormAngle(d.angle - facing)
+      d.fs:ClearAllPoints()
+      d.fs:SetPoint("BOTTOM", compass, "LEFT", XFor(rel), 4)
+      d.fs:SetAlpha(1 - math.abs(rel) / math.pi * 0.7)
+      d.fs:Show()
+    else
+      d.fs:Hide()
+    end
+  end
+
+  -- fiender som slåss mot dig (inte targeten – den har egen markör)
+  local n = 0
+  if Want("enemies") then
+    for i = 1, 40 do
+      local unit = "nameplate" .. i
+      if UnitExists(unit) and not UnitIsUnit(unit, "target") and UnitCanAttack("player", unit)
+          and not UnitIsDead(unit) and UnitThreatSituation and UnitThreatSituation("player", unit) ~= nil then
+        local rel, est = UnitAngle(unit)
+        if rel then
+          n = n + 1
+          local t = EnemyDot(n)
+          t:ClearAllPoints()
+          t:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+          t:SetAlpha(est and 0.45 or 0.9)
+          t:Show()
+        end
+      end
+    end
+  end
+  for i = n + 1, #compass.enemies do compass.enemies[i]:Hide() end
+
+  -- kartnål (din egen nål på kartan, t.ex. från /dl vag)
+  local pinShown = false
+  if Want("pin") and C_Map and C_Map.HasUserWaypoint and C_Map.HasUserWaypoint() then
+    local wp = C_Map.GetUserWaypoint()
+    if wp and wp.position then
+      local rel, dist = MapPointAngle(wp.uiMapID, wp.position.x, wp.position.y)
+      if rel then
+        compass.pin:ClearAllPoints()
+        compass.pin:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+        compass.pinText:SetText(dist and string.format("%d yd", dist) or "")
+        compass.pin:Show()
+        compass.pinText:Show()
+        pinShown = true
+      end
+    end
+  end
+  if not pinShown then
+    compass.pin:Hide()
+    compass.pinText:Hide()
+  end
+
+  -- target
+  compass.hint:SetText("")
+  if hasTarget and Want("target") then
+    local rel, estimated = UnitAngle("target")
+    -- färg: röd = fiende, gul = neutral, grön = vän
+    local r, g, b = 0.3, 1, 0.4
+    if UnitCanAttack("player", "target") then
+      local reaction = UnitReaction("target", "player") or 2
+      if reaction >= 4 then r, g, b = 1, 0.85, 0.2 else r, g, b = 1, 0.25, 0.2 end
+    end
+    local icon = GetRaidTargetIndex and GetRaidTargetIndex("target")
+    if icon then
+      compass.marker:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_" .. icon)
+      compass.marker:SetVertexColor(1, 1, 1)
+    else
+      compass.marker:SetTexture("Interface\\COMMON\\Indicator-Gray")
+      compass.marker:SetVertexColor(r, g, b)
+    end
+    compass.glow:SetVertexColor(r, g, b)
+    if rel then
+      compass.marker:ClearAllPoints()
+      compass.marker:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+      compass.glow:ClearAllPoints()
+      compass.glow:SetPoint("CENTER", compass.marker, "CENTER")
+      compass.marker:SetAlpha(estimated and 0.6 or 1)
+      compass.glow:SetAlpha(estimated and 0 or 0.6)
+      compass.name:ClearAllPoints()
+      compass.name:SetPoint("TOP", compass.marker, "BOTTOM", 0, -1)
+      compass.name:SetText(Want("names") and (Safe(UnitName("target")) or "") or "")
+      compass.name:SetTextColor(r, g, b)
+      compass.marker:Show()
+      compass.name:Show()
+      if math.abs(math.deg(rel)) > 135 then compass.hint:SetText("|cffff6666bakom dig|r") end
+    else
+      compass.marker:Hide()
+      compass.glow:SetAlpha(0)
+      compass.name:Hide()
+      compass.hint:SetText("|cffaaaaaa" .. (Safe(UnitName("target")) or "") .. " – riktning okänd (vänd dig mot den en gång)|r")
+    end
+  else
+    compass.marker:Hide()
+    compass.glow:SetAlpha(0)
+    compass.name:Hide()
+  end
+  compass:Show()
+end
+
+function FL.ResetCompass()
+  if compass then
+    compass:ClearAllPoints()
+    compass:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 18))
+  end
+end
+
+------------------------------------------------------------------------
 -- Händelser
 ------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
@@ -4049,6 +4380,7 @@ ev:SetScript("OnEvent", function(self, event, ...)
     C_Timer.NewTicker(0.25, UpdateAdvisor)
     C_Timer.NewTicker(0.1, function() FL.UpdateBuffBars() end)   -- buff-timrar
     C_Timer.NewTicker(0.15, function() FL.UpdatePlates() end)    -- kombopoäng + debuffs över fienderna
+    C_Timer.NewTicker(0.05, function() FL.UpdateCompass() end)   -- kompassbaren uppe i mitten
     self:RegisterEvent("SPELLS_CHANGED")
     self:RegisterEvent("CHARACTER_POINTS_CHANGED")   -- ny talangpoäng
     -- fiendernas casts (target + nameplates) – lär oss vad varje mobtyp gör
