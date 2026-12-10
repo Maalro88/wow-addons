@@ -2579,7 +2579,20 @@ end
 
 -- Rad för kö-rutan: prickar + kort text + dina spells (de som når lyser).
 -- Fiende som target: dina attacker. Vän som target (party eller inte): heals/buffar.
-function FL.RangeRow()
+-- Kort version för targeten (namnplattan och target-ramen): bara prickar + text.
+-- Räknas om högst 10 gånger i sekunden.
+local rangeCache, rangeAt = nil, 0
+function FL.RangeOnTarget()
+  if not db or db.rangeDots == false or db.rangeOnTarget == false then return nil end
+  local now = GetTime()
+  if now - rangeAt > 0.1 then
+    rangeAt = now
+    rangeCache = FL.RangeRow(true)
+  end
+  return rangeCache
+end
+
+function FL.RangeRow(compact)
   if not db or db.rangeDots == false then return end
   if not UnitExists("target") or UnitIsDead("target") or UnitIsUnit("target", "player") then return end
   local hostile = UnitCanAttack("player", "target")
@@ -2638,6 +2651,15 @@ function FL.RangeRow()
     icons[#icons + 1] = "|T" .. SpellIcon(a.id) .. ":16:16:0:0:64:64:5:59:5:59" .. tint .. "|t"
   end
   local colorCode = color == "red" and "|cffff5555" or color == "orange" and "|cffffaa33" or "|cff66ff77"
+  if compact then
+    local short = color == "red" and "för långt" or text:gsub(" – kanten", "")
+    return table.concat(dots, "") .. " " .. colorCode .. short .. "|r"
+  end
+  -- prickarna visas på targeten: kö-rutan visar bara vad som når
+  if db.rangeOnTarget ~= false then
+    if #icons == 0 then return end
+    return table.concat(icons, " ")
+  end
   local who = friendly and ("|cff88ccff" .. (Safe(UnitName("target")) or "") .. ":|r ") or ""
   return who .. table.concat(dots, "") .. "  " .. colorCode .. text .. "|r   " .. table.concat(icons, " ")
 end
@@ -3769,6 +3791,10 @@ local function SettingsKo()
     "Visar NÄSTA (tre kommande attacker), GJORT (dina senaste), buffar att fixa och cooldowns att använda.",
     function() return db.queue end,
     function(v) db.queue = v FL.UpdateQueueFrame(advice.queue or {}) end)
+  UI.Toggle("rangeOnTarget", "Prickarna på targeten",
+    "Räckviddsprickarna (melee/mellan/max/för långt) visas på targetens namnplatta och i target-ramen i stället för i kö-rutan, så du bara behöver titta på ett ställe. Kö-rutan visar då bara vilka attacker som når.",
+    function() return db.rangeOnTarget ~= false end,
+    function(v) db.rangeOnTarget = v end)
   UI.Toggle("rangeDots", "Räckviddsprickar och pil",
     "1 prick = nära/melee, 2 = mellan, 3 = max räckvidd. Grönt normalt, orange vid yttersta kanten, rött utom räckvidd. Pilen pekar åt targeten. Bredvid: dina spells – de som når just nu lyser.",
     function() return db.rangeDots ~= false end,
@@ -4588,6 +4614,20 @@ function FL.StylePlate(unit, plate)
   end
   -- din target: fullt synlig och lite större, övriga lite svagare
   local isT = UnitIsUnit(unit, "target")
+  if not f.range then
+    f.range = f:CreateFontString(nil, "OVERLAY")
+    f.range:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  end
+  local rt = isT and FL.RangeOnTarget and FL.RangeOnTarget()
+  if rt then
+    f.range:ClearAllPoints()
+    if f.mirror then f.range:SetPoint("TOPRIGHT", f.hp, "BOTTOMRIGHT", 0, -2)
+    else f.range:SetPoint("TOPLEFT", f.hp, "BOTTOMLEFT", 0, -2) end
+    f.range:SetText(rt)
+    f.range:Show()
+  else
+    f.range:Hide()
+  end
   f:SetScale(isT and 1.1 or 0.9)
   f:SetAlpha(isT and 1 or (UnitExists("target") and 0.7 or 0.95))
   f:Show()
@@ -5483,6 +5523,11 @@ local function RowLayout(r, mirror, tint)
   if r.hp.SetReverseFill then r.hp:SetReverseFill(mirror) r.pw:SetReverseFill(mirror) end
   r.text:ClearAllPoints()
   r.text:SetPoint("TOP" .. side, r.hp, "BOTTOM" .. side, 2 * sx, -1)
+  if r.range then
+    -- räckvidden ovanför hälsobaren i bortre änden (namnet står vid porträttet)
+    r.range:ClearAllPoints()
+    r.range:SetPoint("BOTTOM" .. opp, r.hp, "TOP" .. opp, 0, 3)
+  end
   if r.combo then
     -- prickarna under hälsobaren, i bortre änden (siffrorna står vid porträttet)
     for i, t in ipairs(r.combo) do
@@ -5585,6 +5630,8 @@ local function UnitRow(parent, unit, small)
   r.P, r.small = P, small
   -- kombopoäng (Rogue, Druid i Cat Form) – bara i target-ramen
   if unit == "target" then
+    r.range = r:CreateFontString(nil, "OVERLAY")
+    r.range:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
     r.combo = {}
     for i = 1, 5 do
       local t = r:CreateTexture(nil, "OVERLAY")
@@ -5671,6 +5718,11 @@ local function PaintRow(r)
     r.text:SetText("")
   end
   r.sel:SetShown(u ~= "target" and UnitIsUnit(u, "target") and true or false)
+  if r.range then
+    local rt = FL.RangeOnTarget and FL.RangeOnTarget()
+    r.range:SetText(rt or "")
+    r.range:SetShown(rt and true or false)
+  end
   if r.combo then
     local cp = UnitCanAttack("player", u) and TargetCombo()
     for i, t in ipairs(r.combo) do
