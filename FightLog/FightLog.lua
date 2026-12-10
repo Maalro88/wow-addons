@@ -5786,9 +5786,26 @@ local function PaintRow(r)
   end
   -- porträttet (byts när personen byts, annars var 3:e sekund)
   local guid = Safe(UnitGUID(u))
-  if r.portGuid ~= guid or GetTime() - (r.portT or 0) > 3 then
-    r.portGuid, r.portT = guid, GetTime()
-    SetPortraitTexture(r.portrait, u)
+  -- vänliga NPC:er (inte spelare, inte pets, inte fiender): ingen bild på hur de ser ut,
+  -- bara en pratbubbla – de är ingen man slåss med eller grupperar sig med
+  local npc = not UnitIsPlayer(u) and not UnitPlayerControlled(u) and not UnitCanAttack("player", u)
+  if npc then
+    if not r.npcIcon then
+      r.npcIcon = r:CreateTexture(nil, "ARTWORK", nil, 3)
+      r.npcIcon:SetTexture("Interface\\GossipFrame\\GossipGossipIcon")
+      r.npcIcon:SetPoint("CENTER", r.ring, "CENTER")
+    end
+    local sz = math.floor((r.P or 44) * 0.45)
+    r.npcIcon:SetSize(sz, sz)
+    r.portrait:SetColorTexture(0.08, 0.09, 0.12, 1)
+    r.npcIcon:Show()
+    r.portGuid = nil
+  else
+    if r.npcIcon then r.npcIcon:Hide() end
+    if r.portGuid ~= guid or GetTime() - (r.portT or 0) > 3 then
+      r.portGuid, r.portT = guid, GetTime()
+      SetPortraitTexture(r.portrait, u)
+    end
   end
   -- StatusBar tar emot värdena direkt (fungerar även om spelet döljer siffrorna)
   r.hp:SetMinMaxValues(0, UnitHealthMax(u))
