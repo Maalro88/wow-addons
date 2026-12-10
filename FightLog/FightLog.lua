@@ -3846,6 +3846,10 @@ end
 
 local function SettingsFiender()
   UI.CardStart("Över fienderna", RED)
+  UI.Toggle("plateStyle", "Namnplattor i samma stil som target-ramen",
+    "Över fiendernas huvuden: runt porträtt med ring (röd = fiende, gul = neutral), namn, nivå (+ = elite) och en tunn hälsobar i stället för spelets egna plattor. Din target är lite större, övriga lite svagare. Kräver att namnplattorna är på (tangenten V).",
+    function() return db.plateStyle ~= false end,
+    function(v) db.plateStyle = v end)
   UI.Toggle("plates", "Kombopoäng och dina debuffs över fienderna",
     "Över fiendens namnplatta: dina kombopoäng (Rogue, Druid i Cat Form) som 5 prickar, och ikoner för dina egna debuffs – gift, DoTs, Sunder, roots – med sekunder kvar (röda sista 3 s) och stackar. Kräver att namnplattorna är på (tangenten V).",
     function() return db.plates ~= false end,
@@ -4398,24 +4402,129 @@ end
 function FL.UpdatePlates()
   if not db then return end
   local seen = {}
-  if db.plates ~= false and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+  local styled = db.plateStyle ~= false and FL.StylePlate
+  if (db.plates ~= false or styled) and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
     local combo = UsesCombo() and ComboPoints() or nil
     for i = 1, 40 do
       local unit = "nameplate" .. i
       if UnitExists(unit) and UnitCanAttack("player", unit) then
         local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         if ok and plate and not (plate.IsForbidden and plate:IsForbidden()) then
-          UpdatePlate(unit, plate, combo)
+          if db.plates ~= false then UpdatePlate(unit, plate, combo) end
+          if styled then FL.StylePlate(unit, plate) end
           seen[plate] = true
         end
       end
     end
   end
   for plate, f in pairs(plateFrames) do
-    if not seen[plate] then f:Hide() end
+    if not seen[plate] or db.plates == false then f:Hide() end
+  end
+  -- plattor som inte längre är en fiende (eller stilen avslagen): spelets utseende tillbaka
+  if FL.UnstylePlates then FL.UnstylePlates(seen, styled) end
+end
+end
+
+------------------------------------------------------------------------
+-- Namnplattor i samma stil som target-ramen: runt porträtt med ring
+-- (röd = fiende, gul = neutral), namn, nivå och en tunn hälsobar.
+-- Spelets egen platta tonas bort (alfa 0) så länge vår syns.
+------------------------------------------------------------------------
+;(function() -- egen funktion (Lua tillåter max 200 variabler per funktion)
+local styles = {}   -- [plate] = vår ram
+local PMASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+
+local function Round(f, tex, size)
+  tex:SetSize(size, size)
+  if f.CreateMaskTexture then
+    local m = f:CreateMaskTexture()
+    m:SetTexture(PMASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    m:SetAllPoints(tex)
+    tex:AddMaskTexture(m)
   end
 end
+
+local function StyleFrame(plate)
+  local f = styles[plate]
+  if f then return f end
+  f = CreateFrame("Frame", nil, plate)
+  f:SetSize(170, 34)
+  f:SetPoint("CENTER", plate, "CENTER", 0, 0)
+  f:SetFrameStrata("MEDIUM")
+  local bg = f:CreateTexture(nil, "BACKGROUND")
+  bg:SetPoint("TOPLEFT", 14, -4)
+  bg:SetPoint("BOTTOMRIGHT", 0, 4)
+  bg:SetColorTexture(1, 1, 1, 1)
+  if bg.SetGradient and CreateColor then
+    bg:SetGradient("HORIZONTAL", CreateColor(0.05, 0.06, 0.1, 0.7), CreateColor(0.05, 0.06, 0.1, 0))
+  else
+    bg:SetVertexColor(0.05, 0.06, 0.1, 0.4)
+  end
+  f.ring = f:CreateTexture(nil, "ARTWORK", nil, 1)
+  Round(f, f.ring, 30)
+  f.ring:SetPoint("LEFT", 0, 0)
+  f.ring:SetColorTexture(1, 1, 1, 1)
+  f.portrait = f:CreateTexture(nil, "ARTWORK", nil, 2)
+  Round(f, f.portrait, 26)
+  f.portrait:SetPoint("CENTER", f.ring, "CENTER")
+  f.name = f:CreateFontString(nil, "OVERLAY")
+  f.name:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+  f.name:SetPoint("BOTTOMLEFT", f.ring, "RIGHT", 6, 1)
+  f.level = f:CreateFontString(nil, "OVERLAY")
+  f.level:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+  f.level:SetPoint("LEFT", f.name, "RIGHT", 5, 0)
+  f.hp = CreateFrame("StatusBar", nil, f)
+  f.hp:SetSize(128, 6)
+  f.hp:SetPoint("TOPLEFT", f.ring, "RIGHT", 6, -2)
+  f.hp:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  local hbg = f.hp:CreateTexture(nil, "BACKGROUND")
+  hbg:SetAllPoints()
+  hbg:SetColorTexture(0, 0, 0, 0.6)
+  styles[plate] = f
+  return f
 end
+
+function FL.StylePlate(unit, plate)
+  local f = StyleFrame(plate)
+  if plate.UnitFrame and plate.UnitFrame.SetAlpha then plate.UnitFrame:SetAlpha(0) end
+  plate.flStyled = true
+  local re = Safe(UnitReaction(unit, "player")) or 2
+  local r, g, b = 1, 0.25, 0.2
+  if re == 4 then r, g, b = 1, 0.85, 0.2 end
+  f.ring:SetVertexColor(r, g, b)
+  f.name:SetText(Safe(UnitName(unit)) or "")
+  f.name:SetTextColor(r, g, b)
+  local lvl = Safe(UnitLevel(unit))
+  local cl = Safe(UnitClassification and UnitClassification(unit))
+  local tag = (cl == "elite" or cl == "worldboss" or cl == "rareelite") and " |cffffd100+|r" or ""
+  f.level:SetText(lvl and lvl > 0 and ("|cffaaaaaa" .. lvl .. "|r" .. tag) or "|cffff4444??|r")
+  f.hp:SetStatusBarColor(re == 4 and 1 or 1, re == 4 and 0.75 or 0.38, re == 4 and 0.2 or 0.15)
+  f.hp:SetMinMaxValues(0, UnitHealthMax(unit))
+  f.hp:SetValue(UnitHealth(unit))
+  local guid = Safe(UnitGUID(unit))
+  if f.guid ~= guid then
+    f.guid = guid
+    SetPortraitTexture(f.portrait, unit)
+  end
+  -- din target: fullt synlig och lite större, övriga lite svagare
+  local isT = UnitIsUnit(unit, "target")
+  f:SetScale(isT and 1.1 or 0.9)
+  f:SetAlpha(isT and 1 or (UnitExists("target") and 0.7 or 0.95))
+  f:Show()
+end
+
+function FL.UnstylePlates(seen, styled)
+  for plate, f in pairs(styles) do
+    if not styled or not seen[plate] then
+      f:Hide()
+      if plate.flStyled then
+        plate.flStyled = nil
+        if plate.UnitFrame and plate.UnitFrame.SetAlpha then plate.UnitFrame:SetAlpha(1) end
+      end
+    end
+  end
+end
+end)()
 
 ------------------------------------------------------------------------
 -- Kompassbar uppe i mitten (som i Assassin's Creed): var din target är i
