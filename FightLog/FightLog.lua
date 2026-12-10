@@ -3523,6 +3523,33 @@ local function RenderSettings()
   end
   UI.CardEnd()
 
+  UI.CardStart("Tab-target", BLUE)
+  -- Tab hoppar över små djur (critters). Spelets inställningar: gammal Tab
+  -- (närmast framför dig, allt du kan attackera) + namnplattor på "minor"-mobs.
+  local TAB_CVARS = { TargetNearestUseNew = "0", nameplateShowEnemyMinus = "1" }
+  UI.Toggle("tabCritters", "Tab tar även små djur (kaniner, råttor …)",
+    "Byter till spelets gamla Tab-target (närmast framför dig av allt du kan attackera) och visar namnplattor på små mobs, så att Tab inte hoppar över dem. Slå av för att få tillbaka spelets vanliga inställningar.",
+    function() return db.tabCritters == true end,
+    function(v)
+      if InCombatLockdown() then Print("Ändra efter striden.") return end
+      db.tabOld = db.tabOld or {}
+      for cvar, on in pairs(TAB_CVARS) do
+        local cur = getCVar and getCVar(cvar)
+        if cur ~= nil then
+          if v then
+            if db.tabOld[cvar] == nil then db.tabOld[cvar] = cur end
+            setCVar(cvar, on)
+          elseif db.tabOld[cvar] ~= nil then
+            setCVar(cvar, db.tabOld[cvar])
+            db.tabOld[cvar] = nil
+          end
+        end
+      end
+      db.tabCritters = v
+      Print(v and "Tab tar nu även små djur." or "Tab är tillbaka som vanligt.")
+    end)
+  UI.CardEnd()
+
   UI.CardStart("Rotations-macro (en knapp)", ACCENT)
   local body, why = FL.BuildRotation()
   if body then
