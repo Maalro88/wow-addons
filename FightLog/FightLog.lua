@@ -4482,8 +4482,9 @@ function FL.UpdatePlates()
       if foe or (friendP and styled) then
         local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
         if ok and plate and not (plate.IsForbidden and plate:IsForbidden()) then
-          if foe and db.plates ~= false then UpdatePlate(unit, plate, combo) end
-          if styled then FL.StylePlate(unit, plate) end
+          -- med vår stil ritas kombopoängen i stilramen (samma rad som räckvidden)
+          if foe and db.plates ~= false then UpdatePlate(unit, plate, not styled and combo or nil) end
+          if styled then FL.StylePlate(unit, plate, combo) end
           seen[plate] = true
         end
       end
@@ -4574,7 +4575,7 @@ local function PlateLayout(f, mirror, tint)
   if f.hp.SetReverseFill then f.hp:SetReverseFill(mirror) end
 end
 
-function FL.StylePlate(unit, plate)
+function FL.StylePlate(unit, plate, combo)
   local f = StyleFrame(plate)
   if plate.UnitFrame and plate.UnitFrame.SetAlpha then plate.UnitFrame:SetAlpha(0) end
   plate.flStyled = true
@@ -4618,11 +4619,33 @@ function FL.StylePlate(unit, plate)
     f.range = f:CreateFontString(nil, "OVERLAY")
     f.range:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
   end
+  -- samma rad som i target-ramen: kombopoäng längst ut, sedan räckvidden
+  local opp = f.mirror and "LEFT" or "RIGHT"
+  local sx = f.mirror and -1 or 1
+  local cp = isT and db.plates ~= false and UnitCanAttack("player", unit) and combo or nil
+  if not f.combo then
+    f.combo = {}
+    for i = 1, 5 do
+      local t = f:CreateTexture(nil, "OVERLAY")
+      t:SetSize(11, 11)
+      f.combo[i] = t
+    end
+  end
+  for i, t in ipairs(f.combo) do
+    if cp then
+      t:ClearAllPoints()
+      t:SetPoint("TOP" .. opp, f.hp, "BOTTOM" .. opp, -sx * (5 - i) * 13, -2)
+      t:SetTexture(i <= cp and "Interface\\COMMON\\Indicator-Red" or "Interface\\COMMON\\Indicator-Gray")
+      t:SetAlpha(i <= cp and 1 or 0.4)
+      t:Show()
+    else
+      t:Hide()
+    end
+  end
   local rt = isT and FL.RangeOnTarget and FL.RangeOnTarget()
   if rt then
     f.range:ClearAllPoints()
-    if f.mirror then f.range:SetPoint("TOPRIGHT", f.hp, "BOTTOMRIGHT", 0, -2)
-    else f.range:SetPoint("TOPLEFT", f.hp, "BOTTOMLEFT", 0, -2) end
+    f.range:SetPoint("TOP" .. opp, f.hp, "BOTTOM" .. opp, -sx * (cp and 74 or 0), -2)
     f.range:SetText(rt)
     f.range:Show()
   else
