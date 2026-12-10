@@ -4976,7 +4976,7 @@ function FL.UpdateCompass()
   for i = nq + 1, #compass.quests do compass.quests[i]:Hide() end
   if best then
     compass.questText:ClearAllPoints()
-    compass.questText:SetPoint("BOTTOM", best.t, "TOP", 0, 2)
+    compass.questText:SetPoint("BOTTOM", best.t, "TOP", 0, 18)   -- ovanför grader och väderstreck
     compass.questText:SetText((best.q.title or "Quest") .. "  |cffaaaaaa" .. FL.FormatDist(best.dist) .. "|r")
     compass.questText:Show()
   else
