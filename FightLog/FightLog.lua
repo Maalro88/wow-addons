@@ -3851,6 +3851,7 @@ local function SettingsHalsa()
     function() return db.hideBlizz ~= false end,
     function(v) db.hideBlizz = v end)
   UI.Button("unitReset", "Återställ placering", function() FL.ResetUnitPanel() end, 160)
+  UI.Small("Spelarramen, partyt och target-ramen flyttas var för sig: håll Shift och dra (utanför strid). Återställ lägger tillbaka alla tre.")
   UI.CardEnd()
 end
 
@@ -5509,11 +5510,17 @@ local function CreatePanel()
   f.rows = {}
   f.rows[1] = UnitRow(f, "player", false)
   f.rows[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-  -- party staplat ovanför spelaren, närmast först
-  local prev = f.rows[1]
+  -- partyt i en egen ram (flyttas för sig), staplat nerifrån och upp.
+  -- Standardplats: precis ovanför spelarramen.
+  local pb = CreateFrame("Frame", "FightLogParty", UIParent)
+  pb:SetSize(180, 4 * 46)
+  Movable(pb, "partyPos", "BOTTOMLEFT", 40, 218)
+  f.party = pb
+  local prev
   for i = 1, 4 do
-    local r = UnitRow(f, "party" .. i, true)
-    r:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, 6)
+    local r = UnitRow(pb, "party" .. i, true)
+    if prev then r:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, 6)
+    else r:SetPoint("BOTTOMLEFT", pb, "BOTTOMLEFT", 0, 0) end
     f.rows[#f.rows + 1] = r
     prev = r
   end
@@ -5560,7 +5567,7 @@ local function UpdatePanel()
   HideBlizzard(on and db.hideBlizz ~= false)
   if not on then
     if not InCombatLockdown() then
-      if panel then panel:Hide() end
+      if panel then panel:Hide() panel.party:Hide() end
       if targetPanel then targetPanel:Hide() end
     end
     return
@@ -5571,7 +5578,7 @@ local function UpdatePanel()
     targetPanel = CreateTargetPanel()
   end
   if not InCombatLockdown() then
-    if not panel:IsShown() then panel:Show() end
+    if not panel:IsShown() then panel:Show() panel.party:Show() end
     local wantT = db.targetFrame ~= false
     if targetPanel:IsShown() ~= wantT then targetPanel:SetShown(wantT) end
   end
@@ -5581,7 +5588,7 @@ end
 
 function FL.ResetUnitPanel()
   db.arcX, db.arcY = nil, nil
-  if panel and not InCombatLockdown() then panel.resetPos() targetPanel.resetPos() end
+  if panel and not InCombatLockdown() then panel.resetPos() panel.party.resetPos() targetPanel.resetPos() end
   if arcs then
     arcs:ClearAllPoints()
     arcs:SetPoint("CENTER", UIParent, "CENTER", 0, -40)

@@ -2,7 +2,7 @@
 ## Title: |cffff8844FightLog|r
 ## Notes: Loggar dina fights (öppningar, abilities med rank, tid till kill, mana, gear) och ger tips om vad som fungerar bäst. /fl
 ## Author: Robin
-## Version: 0.32.2
+## Version: 0.33.0
 ## SavedVariables: FightLogDB
 
 FightLog.lua
