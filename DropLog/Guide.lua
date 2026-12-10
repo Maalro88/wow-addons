@@ -97,6 +97,8 @@ local PAGES = {
       "· " .. "|cffff4433AVBRYT!|r – mobben castar (helar sig), använd ditt avbrott.\n" ..
       "· " .. "Prickarna: 1 = nära/melee, 2 = mellan, 3 = max räckvidd. " .. G .. "Grönt|r ok, " .. O .. "orange|r yttersta kanten, |cffff5555rött|r för långt bort. Targetar du en vän visas dina heals och buffar.\n" ..
       "· Påminnelser om buffar som saknas, Seal/Aura (Paladin) och cooldowns att använda.\n\n" ..
+      O .. "Hälsa & party|r\n\n" ..
+      "Orange båge till vänster om karaktären = hälsa, båge till höger = mana/rage/energy. Spelarram nere till vänster med partyt staplat ovanför (klick = target). Ställ in i " .. C("/fl") .. " » kugghjulet » Hälsa & party.\n\n" ..
       O .. "Kompassbar|r (uppe i mitten)\n\n" ..
       "Visar var din target är: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Även fiender som slåss mot dig, väderstreck och din kartnål. Välj vad som visas i " .. C("/fl") .. " » kugghjulet » Kompassbar.\n\n" ..
       O .. "Över fienderna|r (namnplattorna, tangenten V)\n\n" ..

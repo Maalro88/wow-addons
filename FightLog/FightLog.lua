@@ -3777,6 +3777,23 @@ local function RenderSettings()
   end
   UI.CardEnd()
 
+  UI.CardStart("Hälsa & party", RED)
+  UI.Toggle("arcs", "Bågar runt karaktären",
+    "Hälsa som en orange båge till vänster om karaktären och mana/rage/energy till höger. Syns i strid eller när något inte är fullt. Pulserar under 30 % hälsa.",
+    function() return db.arcs ~= false end,
+    function(v) db.arcs = v end)
+  UI.Toggle("arcsAlways", "Visa bågarna hela tiden", nil,
+    function() return db.arcsAlways == true end,
+    function(v) db.arcsAlways = v end)
+  UI.Button("arcUp", "Bågar upp", function() FL.SetArcHeight((db.arcY or -40) + 10) end, 110)
+  UI.Button("arcDown", "Bågar ner", function() FL.SetArcHeight((db.arcY or -40) - 10) end, 110, 130, true)
+  UI.Toggle("unitPanel", "Spelarram med partyt ovanför",
+    "Nere till vänster: du med namn, hälsa och resurs. Är du i party staplas de andra precis ovanför, lite mindre (klick = target). Shift+dra flyttar, utanför strid.",
+    function() return db.unitPanel ~= false end,
+    function(v) db.unitPanel = v end)
+  UI.Button("unitReset", "Återställ placering", function() FL.ResetUnitPanel() end, 160)
+  UI.CardEnd()
+
   UI.CardStart("Kompassbar (uppe i mitten)", ACCENT)
   UI.Toggle("compass", "Visa kompassbaren",
     "En bar uppe i mitten som visar var saker är i förhållande till dit du tittar: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Visas när du har en target, slåss eller har en kartnål.",
@@ -4688,6 +4705,245 @@ function FL.ResetCompass()
     compass:SetPoint("TOP", UIParent, "TOP", 0, -70)
   end
 end
+end)()
+
+------------------------------------------------------------------------
+-- Hälsa & party: bågar runt karaktären (hälsa vänster, mana/rage/energy
+-- höger) och en spelarram nere till vänster med partyt staplat ovanför,
+-- lite mindre. Shift+dra flyttar, Shift+högerklick öppnar inställningarna.
+------------------------------------------------------------------------
+;(function() -- egen funktion (Lua tillåter max 200 variabler per funktion)
+local SEGS, RADIUS, SPAN = 40, 150, math.rad(70)   -- 40 bitar, båge ±35°
+local arcs, panel
+local POWER_COLOR = {
+  [0] = { 0.25, 0.5, 1 },     -- mana
+  [1] = { 1, 0.25, 0.2 },     -- rage
+  [2] = { 1, 0.6, 0.25 },     -- focus
+  [3] = { 1, 0.9, 0.3 },      -- energy
+}
+local HP_COLOR = { 1, 0.38, 0.15 }
+
+local function Frac(cur, max)
+  cur, max = Safe(cur), Safe(max)
+  if not cur or not max or max <= 0 then return end
+  return math.max(0, math.min(1, cur / max))
+end
+
+-- En båge av små bitar. side = -1 vänster, 1 höger. Fylls nerifrån och upp.
+local function MakeArc(parent, side)
+  local a = { segs = {}, side = side }
+  for i = 1, SEGS do
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetColorTexture(1, 1, 1, 1)
+    local ang = -SPAN / 2 + SPAN * (i - 1) / (SEGS - 1)   -- nerifrån och upp
+    local x = side * RADIUS * math.cos(ang)
+    local y = RADIUS * math.sin(ang)
+    t:SetSize(4, (RADIUS * SPAN / SEGS) + 1.5)
+    t:SetPoint("CENTER", parent, "CENTER", x, y)
+    t:SetRotation(side * ang)
+    a.segs[i] = t
+  end
+  return a
+end
+
+local function PaintArc(a, frac, col, pulse)
+  local n = frac and math.floor(frac * SEGS + 0.5) or 0
+  for i, t in ipairs(a.segs) do
+    if i <= n then
+      t:SetVertexColor(col[1], col[2], col[3], pulse or 0.95)
+    else
+      t:SetVertexColor(0.1, 0.1, 0.12, 0.55)
+    end
+  end
+end
+
+local function CreateArcs()
+  local f = CreateFrame("Frame", "FightLogArcs", UIParent)
+  f:SetSize(RADIUS * 2 + 20, RADIUS * 2)
+  f:SetPoint("CENTER", UIParent, "CENTER", db.arcX or 0, db.arcY or -40)
+  f:SetFrameStrata("BACKGROUND")
+  f:EnableMouse(false)
+  f.hp = MakeArc(f, -1)
+  f.pw = MakeArc(f, 1)
+  f:Hide()
+  return f
+end
+
+local function UpdateArcs()
+  if db.arcs == false then
+    if arcs then arcs:Hide() end
+    return
+  end
+  arcs = arcs or CreateArcs()
+  local hp = Frac(UnitHealth("player"), UnitHealthMax("player"))
+  local pType = Safe(UnitPowerType("player")) or 0
+  local pw = Frac(UnitPower("player", pType), UnitPowerMax("player", pType))
+  -- som i spelet på bilden: syns i strid eller när något inte är fullt
+  local fullHp = not hp or hp >= 0.999
+  local fullPw = not pw or (pType == 1 and pw <= 0.001) or (pType ~= 1 and pw >= 0.999)
+  local show = db.arcsAlways or UnitAffectingCombat("player") or not fullHp or not fullPw
+  if not show or UnitIsDeadOrGhost("player") then arcs:Hide() return end
+  local pulse
+  if hp and hp < 0.3 then pulse = 0.55 + 0.4 * math.abs(math.sin(GetTime() * 4)) end
+  PaintArc(arcs.hp, hp, HP_COLOR, pulse)
+  PaintArc(arcs.pw, pw, POWER_COLOR[pType] or POWER_COLOR[0])
+  arcs:Show()
+end
+
+------------------------------------------------------------------------
+-- Spelarram + party
+------------------------------------------------------------------------
+local function Bar(parent, w, h, col)
+  local b = CreateFrame("StatusBar", nil, parent)
+  b:SetSize(w, h)
+  b:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+  b:SetStatusBarColor(col[1], col[2], col[3])
+  local bg = b:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0, 0, 0, 0.55)
+  return b
+end
+
+-- En rad: namn, hälsobar (orange) och resursbar (blå). small = party.
+local function UnitRow(parent, unit, small)
+  local w = small and 150 or 210
+  local secure = unit ~= "player"
+  local r = CreateFrame("Button", nil, parent, secure and "SecureUnitButtonTemplate" or nil)
+  r:SetSize(w, small and 30 or 40)
+  r.unit = unit
+  if secure then
+    r:SetAttribute("unit", unit)
+    r:SetAttribute("type1", "target")      -- klick = ta som target
+    r:RegisterForClicks("AnyUp")
+    RegisterUnitWatch(r)                  -- syns bara när party-medlemmen finns
+  end
+  r.name = r:CreateFontString(nil, "OVERLAY")
+  r.name:SetFont(STANDARD_TEXT_FONT, small and 10 or 12, "OUTLINE")
+  r.name:SetPoint("TOPLEFT", 2, 0)
+  r.hp = Bar(r, w, small and 8 or 11, HP_COLOR)
+  r.hp:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2)
+  r.pw = Bar(r, w, small and 4 or 6, POWER_COLOR[0])
+  r.pw:SetPoint("TOPLEFT", r.hp, "BOTTOMLEFT", 0, -1)
+  r.text = r.hp:CreateFontString(nil, "OVERLAY")
+  r.text:SetFont(STANDARD_TEXT_FONT, small and 8 or 9, "OUTLINE")
+  r.text:SetPoint("CENTER")
+  return r
+end
+
+local function PaintRow(r)
+  local u = r.unit
+  if not UnitExists(u) then return end
+  local name = Safe(UnitName(u)) or ""
+  local _, class = UnitClass(u)
+  local cc = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+  r.name:SetText(name)
+  if cc then r.name:SetTextColor(cc.r, cc.g, cc.b) else r.name:SetTextColor(1, 1, 1) end
+  -- StatusBar tar emot värdena direkt (fungerar även om spelet döljer siffrorna)
+  r.hp:SetMinMaxValues(0, UnitHealthMax(u))
+  r.hp:SetValue(UnitHealth(u))
+  local pType = Safe(UnitPowerType(u)) or 0
+  local col = POWER_COLOR[pType] or POWER_COLOR[0]
+  r.pw:SetStatusBarColor(col[1], col[2], col[3])
+  r.pw:SetMinMaxValues(0, UnitPowerMax(u, pType))
+  r.pw:SetValue(UnitPower(u, pType))
+  local cur, max = Safe(UnitHealth(u)), Safe(UnitHealthMax(u))
+  if UnitIsDeadOrGhost(u) then
+    r.text:SetText("|cffff5555Död|r")
+  elseif cur and max then
+    r.text:SetText(cur .. " / " .. max)
+  else
+    r.text:SetText("")
+  end
+  r:SetAlpha(UnitInRange and Safe(UnitInRange(u)) == false and 0.5 or 1)
+end
+
+local function CreatePanel()
+  local f = CreateFrame("Frame", "FightLogUnits", UIParent)
+  f:SetSize(220, 60)
+  f:SetFrameStrata("LOW")
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(self)
+    if InCombatLockdown() then return end   -- party-raderna är klickbara och får inte flyttas i strid
+    self.dragging = true FL.ShowGrid(true) self:StartMoving()
+  end)
+  f:SetScript("OnDragStop", function(self)
+    if not self.dragging then return end
+    self:StopMovingOrSizing()
+    self.dragging = false
+    FL.ShowGrid(false)
+    FL.SnapToCenter(self)
+    db.unitPos = { x = self:GetLeft(), y = self:GetBottom() }
+    self:ClearAllPoints()
+    self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.unitPos.x, db.unitPos.y)
+  end)
+  FL.HookSettingsClick(f, "Hälsa & party")
+  f:HookScript("OnUpdate", function(self)
+    local want = IsShiftKeyDown() or self.dragging or false
+    if want ~= self.mouseOn and not InCombatLockdown() then self:EnableMouse(want) self.mouseOn = want end
+  end)
+  if db.unitPos then
+    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", db.unitPos.x, db.unitPos.y)
+  else
+    f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 40, 160)
+  end
+  f.rows = {}
+  f.rows[1] = UnitRow(f, "player", false)
+  f.rows[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
+  f.rows[1]:EnableMouse(false)
+  -- party staplat ovanför spelaren, närmast först
+  local prev = f.rows[1]
+  for i = 1, 4 do
+    local r = UnitRow(f, "party" .. i, true)
+    r:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, 6)
+    f.rows[#f.rows + 1] = r
+    prev = r
+  end
+  return f
+end
+
+local function UpdatePanel()
+  if db.unitPanel == false then
+    if panel and not InCombatLockdown() then panel:Hide() end
+    return
+  end
+  if not panel then
+    if InCombatLockdown() then return end   -- klickbara party-rader skapas utanför strid
+    panel = CreatePanel()
+  end
+  if not panel:IsShown() and not InCombatLockdown() then panel:Show() end
+  for _, r in ipairs(panel.rows) do PaintRow(r) end
+end
+
+function FL.ResetUnitPanel()
+  db.unitPos, db.arcX, db.arcY = nil, nil, nil
+  if panel and not InCombatLockdown() then
+    panel:ClearAllPoints()
+    panel:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 40, 160)
+  end
+  if arcs then
+    arcs:ClearAllPoints()
+    arcs:SetPoint("CENTER", UIParent, "CENTER", 0, -40)
+  end
+end
+
+function FL.SetArcHeight(y)
+  db.arcY = y
+  if arcs then
+    arcs:ClearAllPoints()
+    arcs:SetPoint("CENTER", UIParent, "CENTER", db.arcX or 0, y)
+  end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:SetScript("OnEvent", function()
+  C_Timer.After(1, function()
+    C_Timer.NewTicker(0.05, function() if db then UpdateArcs() end end)
+    C_Timer.NewTicker(0.2, function() if db then UpdatePanel() end end)
+  end)
+end)
 end)()
 
 ------------------------------------------------------------------------
