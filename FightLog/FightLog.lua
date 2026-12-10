@@ -3793,7 +3793,7 @@ local function RenderSettings()
   UI.Button("arcIn", "Närmare", function() FL.SetArcShape(db.arcW or 9, (db.arcR or 150) - 15) end, 110, 130, true)
   UI.Small(string.format("Bågarna: %d px breda, %d px från karaktären. Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd).", db.arcW or 9, db.arcR or 150))
   UI.Toggle("unitPanel", "Spelarram med partyt ovanför",
-    "Nere till vänster: du med namn, hälsa och resurs. Är du i party staplas de andra precis ovanför, lite mindre (klick = target). Shift+dra flyttar, utanför strid.",
+    "Nere till vänster: du med namn, hälsa och resurs. Är du i party staplas de andra precis ovanför, lite mindre. Klicka på en rad (även din egen) för att markera personen, t.ex. för att heala. Shift+dra flyttar, utanför strid.",
     function() return db.unitPanel ~= false end,
     function(v) db.unitPanel = v end)
   UI.Button("unitReset", "Återställ placering", function() FL.ResetUnitPanel() end, 160)
@@ -4814,16 +4814,22 @@ end
 -- En rad: namn, hälsobar (orange) och resursbar (blå). small = party.
 local function UnitRow(parent, unit, small)
   local w = small and 150 or 210
-  local secure = unit ~= "player"
-  local r = CreateFrame("Button", nil, parent, secure and "SecureUnitButtonTemplate" or nil)
+  local r = CreateFrame("Button", nil, parent, "SecureUnitButtonTemplate")
   r:SetSize(w, small and 30 or 40)
   r.unit = unit
-  if secure then
-    r:SetAttribute("unit", unit)
-    r:SetAttribute("type1", "target")      -- klick = ta som target
-    r:RegisterForClicks("AnyUp")
-    RegisterUnitWatch(r)                  -- syns bara när party-medlemmen finns
-  end
+  -- klick = ta personen (eller dig själv) som target, t.ex. för att heala
+  r:SetAttribute("unit", unit)
+  r:SetAttribute("type1", "target")
+  r:RegisterForClicks("AnyUp")
+  if unit ~= "player" then RegisterUnitWatch(r) end   -- party-rader syns bara när personen finns
+  local hl = r:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetColorTexture(1, 1, 1, 0.08)
+  hl:SetAllPoints()
+  r.sel = r:CreateTexture(nil, "BACKGROUND")
+  r.sel:SetColorTexture(1, 0.82, 0.2, 0.18)     -- markerad = din target
+  r.sel:SetPoint("TOPLEFT", -3, 3)
+  r.sel:SetPoint("BOTTOMRIGHT", 3, -3)
+  r.sel:Hide()
   r.name = r:CreateFontString(nil, "OVERLAY")
   r.name:SetFont(STANDARD_TEXT_FONT, small and 10 or 12, "OUTLINE")
   r.name:SetPoint("TOPLEFT", 2, 0)
@@ -4861,7 +4867,8 @@ local function PaintRow(r)
   else
     r.text:SetText("")
   end
-  r:SetAlpha(UnitInRange and Safe(UnitInRange(u)) == false and 0.5 or 1)
+  r.sel:SetShown(UnitIsUnit(u, "target"))
+  if u ~= "player" then r:SetAlpha(UnitInRange and Safe(UnitInRange(u)) == false and 0.5 or 1) end
 end
 
 local function CreatePanel()
@@ -4898,7 +4905,6 @@ local function CreatePanel()
   f.rows = {}
   f.rows[1] = UnitRow(f, "player", false)
   f.rows[1]:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-  f.rows[1]:EnableMouse(false)
   -- party staplat ovanför spelaren, närmast först
   local prev = f.rows[1]
   for i = 1, 4 do
