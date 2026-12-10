@@ -3821,6 +3821,10 @@ local function SettingsHalsa()
     "Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd). Fulla när du är full, sjunker när du tar skada eller använder resurs. Pulserar under 30 % hälsa.",
     function() return db.arcs ~= false end,
     function(v) db.arcs = v end)
+  UI.Toggle("arcPredict", "Inkommande heal och väntande skada",
+    "Ljus del med + + + ovanför hälsan = heal som är på väg till dig. Mörkröd del med − − − = skada som dina debuffs (gift, DoTs) kommer att göra innan de går ut. Skadan räknas ut från debuffens text, så den är en uppskattning.",
+    function() return db.arcPredict ~= false end,
+    function(v) db.arcPredict = v end)
   UI.Toggle("arcsAlways", "Visa bågarna hela tiden", "Av = bara i strid eller när hälsa/resurs inte är full.",
     function() return db.arcsAlways ~= false end,
     function(v) db.arcsAlways = v end)
@@ -5094,7 +5098,7 @@ end
 -- En båge = en lodrät StatusBar med en bågformad textur. Den fylls nerifrån
 -- och upp och tar emot hälsan direkt från spelet (fungerar även när Forever
 -- döljer siffrorna i strid). side = -1 vänster, 1 höger.
-local function MakeArc(parent, side)
+local function MakeArc(parent, side, noBg)
   local W, k = Thick(), Radius() / 150
   local path = "Interface\\AddOns\\FightLog\\media\\arc" .. (side < 0 and "L" or "R") .. W
   local xmin = -(150 + W / 2)
@@ -5111,11 +5115,94 @@ local function MakeArc(parent, side)
   end
   bar:SetMinMaxValues(0, 1)
   bar:SetValue(0)
-  local bg = bar:CreateTexture(nil, "BACKGROUND")
-  bg:SetTexture(path)
-  bg:SetAllPoints()
-  bg:SetVertexColor(0.08, 0.08, 0.1, 0.6)
+  if not noBg then
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture(path)
+    bg:SetAllPoints()
+    bg:SetVertexColor(0.08, 0.08, 0.1, 0.6)
+  end
   return bar
+end
+
+-- Punkt på bågen vid andel t (0 = nedersta änden, 1 = översta), i förhållande
+-- till bågarnas mitt. Används för + och − tecknen.
+local function ArcPoint(side, t)
+  local W, k = Thick(), Radius() / 150
+  local ymax = (150 + W / 2) * math.sin(HALF)
+  local y = (-ymax + t * 2 * ymax)
+  local x = math.sqrt(math.max(0, 150 * 150 - y * y))
+  return side * x * k, y * k
+end
+
+-- Väntande skada från dina debuffs (gift, DoTs): läses ur tooltipens text,
+-- t.ex. "7 Nature damage every 3 sec" → skada × tick som återstår.
+-- Spelet ger inget färdigt värde, så det här är en uppskattning.
+local dotCache, dotT = 0, 0
+local function PendingDotDamage()
+  if GetTime() - dotT < 0.3 then return dotCache end
+  dotT = GetTime()
+  local total, now = 0, GetTime()
+  if not (C_TooltipInfo and C_TooltipInfo.GetUnitDebuff and C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then
+    dotCache = 0 return 0
+  end
+  for i = 1, 40 do
+    local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HARMFUL")
+    if not ok or not a then break end
+    local exp, dur = Safe(a.expirationTime), Safe(a.duration)
+    local okT, tip = pcall(C_TooltipInfo.GetUnitDebuff, "player", i)
+    if okT and tip and tip.lines and exp and exp > now then
+      local left = exp - now
+      for _, line in ipairs(tip.lines) do
+        local text = Safe(line.leftText)
+        if type(text) == "string" then
+          local dmg, per = text:match("(%d+)[^%d]-damage every (%d+%.?%d*)")
+          if dmg and tonumber(per) and tonumber(per) > 0 then
+            total = total + tonumber(dmg) * math.floor(left / tonumber(per) + 0.0001)
+            break
+          end
+          local sum, over = text:match("(%d+)[^%d]-damage over (%d+%.?%d*)")
+          if sum and tonumber(over) and tonumber(over) > 0 then
+            total = total + tonumber(sum) * math.min(1, left / tonumber(over))
+            break
+          end
+        end
+      end
+    end
+  end
+  dotCache = total
+  return total
+end
+
+local function Marks(f, key, n)
+  f[key] = f[key] or {}
+  for i = 1, n do
+    if not f[key][i] then
+      local fs = f:CreateFontString(nil, "OVERLAY")
+      fs:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+      f[key][i] = fs
+    end
+  end
+  return f[key]
+end
+
+-- Ritar tecken (+ eller −) jämnt utspridda längs bågen mellan andel a och b
+local function PlaceMarks(f, key, a, b, sign, r, g, bl)
+  local list = Marks(f, key, 4)
+  local span = b - a
+  local n = span > 0.01 and math.max(1, math.min(4, math.floor(span * 16 + 0.5))) or 0
+  for i, fs in ipairs(list) do
+    if i <= n then
+      local t = a + span * (i - 0.5) / n
+      local x, y = ArcPoint(-1, t)
+      fs:ClearAllPoints()
+      fs:SetPoint("CENTER", f, "CENTER", x - 14, y)
+      fs:SetText(sign)
+      fs:SetTextColor(r, g, bl, 0.6 + 0.4 * math.abs(math.sin(GetTime() * 3 + i)))
+      fs:Show()
+    else
+      fs:Hide()
+    end
+  end
 end
 
 local function CreateArcs()
@@ -5124,7 +5211,17 @@ local function CreateArcs()
   f:SetPoint("CENTER", UIParent, "CENTER", db.arcX or 0, db.arcY or -40)
   f:SetFrameStrata("BACKGROUND")
   f:EnableMouse(false)
-  f.hp = MakeArc(f, -1)
+  -- lager för hälsan: ljus = inkommande heal (under), mörkröd = skada som
+  -- är på väg från debuffs, orange = hälsan efter den skadan (överst)
+  f.heal = MakeArc(f, -1)
+  f.loss = MakeArc(f, -1, true)
+  f.hp = MakeArc(f, -1, true)
+  local base = f:GetFrameLevel()
+  f.heal:SetFrameLevel(base + 1)
+  f.loss:SetFrameLevel(base + 2)
+  f.hp:SetFrameLevel(base + 3)
+  f.heal:SetStatusBarColor(0.6, 1, 0.65, 0.55)
+  f.loss:SetStatusBarColor(0.55, 0.05, 0.08, 0.95)
   f.pw = MakeArc(f, 1)
   f:Hide()
   return f
@@ -5145,8 +5242,29 @@ local function UpdateArcs()
   local show = db.arcsAlways ~= false or UnitAffectingCombat("player") or not fullHp or not fullPw
   if not show or UnitIsDeadOrGhost("player") then arcs:Hide() return end
   -- värdena går rakt in i barerna (även om spelet döljer siffrorna)
-  arcs.hp:SetMinMaxValues(0, UnitHealthMax("player"))
-  arcs.hp:SetValue(UnitHealth("player"))
+  local hMax = UnitHealthMax("player")
+  arcs.hp:SetMinMaxValues(0, hMax)
+  arcs.loss:SetMinMaxValues(0, hMax)
+  arcs.heal:SetMinMaxValues(0, hMax)
+  local cur, max = Safe(UnitHealth("player")), Safe(hMax)
+  local heal = UnitGetIncomingHeals and Safe(UnitGetIncomingHeals("player")) or 0
+  local dot = db.arcPredict ~= false and PendingDotDamage() or 0
+  if cur and max and max > 0 and db.arcPredict ~= false then
+    heal = math.max(0, math.min(heal or 0, max - cur))
+    dot = math.max(0, math.min(dot, cur))
+    arcs.heal:SetValue(cur + heal)
+    arcs.loss:SetValue(cur)
+    arcs.hp:SetValue(cur - dot)
+    PlaceMarks(arcs, "plus", cur / max, (cur + heal) / max, "+", 0.7, 1, 0.7)
+    PlaceMarks(arcs, "minus", (cur - dot) / max, cur / max, "–", 1, 0.35, 0.35)
+  else
+    -- siffrorna dolda: bara hälsan, utan förutsägelser
+    arcs.heal:SetValue(0)
+    arcs.loss:SetValue(0)
+    arcs.hp:SetValue(UnitHealth("player"))
+    PlaceMarks(arcs, "plus", 0, 0, "+", 1, 1, 1)
+    PlaceMarks(arcs, "minus", 0, 0, "-", 1, 1, 1)
+  end
   arcs.pw:SetMinMaxValues(0, UnitPowerMax("player", pType))
   arcs.pw:SetValue(UnitPower("player", pType))
   local pulse = 0.95
