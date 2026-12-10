@@ -3825,6 +3825,10 @@ local function SettingsHalsa()
     "Ljus del med + + + ovanför hälsan = heal som är på väg till dig. Mörkröd del med − − − = skada som dina debuffs (gift, DoTs) kommer att göra innan de går ut. Skadan räknas ut från debuffens text, så den är en uppskattning.",
     function() return db.arcPredict ~= false end,
     function(v) db.arcPredict = v end)
+  UI.Toggle("arcBag", "Ryggsäck vid resursbågen",
+    "En ryggsäck till höger om mana-/energibågen med antal lediga platser i alla väskor (grönt, orange vid 5 kvar, rött när fullt). Klicka för att öppna väskorna.",
+    function() return db.arcBag ~= false end,
+    function(v) db.arcBag = v end)
   UI.Toggle("arcsAlways", "Visa bågarna hela tiden", "Av = bara i strid eller när hälsa/resurs inte är full.",
     function() return db.arcsAlways ~= false end,
     function(v) db.arcsAlways = v end)
@@ -5261,6 +5265,28 @@ local function CreateArcs()
   f.heal:SetStatusBarColor(0.6, 1, 0.65, 0.55)
   f.loss:SetStatusBarColor(0.55, 0.05, 0.08, 0.95)
   f.pw = MakeArc(f, 1)
+  -- ryggsäck till höger om resursbågen: lediga platser i alla väskor, klick öppnar väskorna
+  local bag = CreateFrame("Button", nil, f)
+  bag:SetSize(30, 30)
+  local bx = ArcPoint(1, 0.5)
+  bag:SetPoint("CENTER", f, "CENTER", bx + Thick() + 26, 0)
+  bag.icon = bag:CreateTexture(nil, "ARTWORK")
+  bag.icon:SetAllPoints()
+  bag.icon:SetTexture("Interface\\Buttons\\Button-Backpack-Up")
+  bag.count = bag:CreateFontString(nil, "OVERLAY")
+  bag.count:SetFont(STANDARD_TEXT_FONT, 13, "OUTLINE")
+  bag.count:SetPoint("TOP", bag, "BOTTOM", 0, -1)
+  bag:RegisterForClicks("LeftButtonUp")
+  bag:SetScript("OnClick", function() if ToggleAllBags then ToggleAllBags() end end)
+  bag:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Väskorna", 1, 0.82, 0.5)
+    GameTooltip:AddLine(string.format("%d lediga av %d platser", self.free or 0, self.total or 0), 1, 1, 1)
+    GameTooltip:AddLine("Klicka för att öppna", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  bag:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  f.bag = bag
   f:Hide()
   return f
 end
@@ -5310,6 +5336,25 @@ local function UpdateArcs()
   arcs.hp:SetStatusBarColor(HP_COLOR[1], HP_COLOR[2], HP_COLOR[3], pulse)
   local col = POWER_COLOR[pType] or POWER_COLOR[0]
   arcs.pw:SetStatusBarColor(col[1], col[2], col[3], 0.95)
+  -- ryggsäcken: lediga platser (grönt, orange under 5, rött när fullt)
+  if db.arcBag ~= false then
+    local free, total = 0, 0
+    local num = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    local freeFn = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+    for b = 0, (NUM_BAG_SLOTS or 4) do
+      local n = num and num(b) or 0
+      total = total + (n or 0)
+      if n and n > 0 and freeFn then free = free + (freeFn(b) or 0) end
+    end
+    arcs.bag.free, arcs.bag.total = free, total
+    arcs.bag.count:SetText(free)
+    if free == 0 then arcs.bag.count:SetTextColor(1, 0.25, 0.2)
+    elseif free <= 5 then arcs.bag.count:SetTextColor(1, 0.6, 0.2)
+    else arcs.bag.count:SetTextColor(0.6, 1, 0.6) end
+    arcs.bag:Show()
+  else
+    arcs.bag:Hide()
+  end
   arcs:Show()
 end
 
