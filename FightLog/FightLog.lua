@@ -3797,6 +3797,7 @@ local function RenderSettings()
   UI.Toggle("distYards", "Avstånd i yards (annars meter)", nil,
     function() return db.distYards == true end,
     function(v) db.distYards = v end)
+  ShowToggle("quests", "Quests", "? = lämna in, ! = ny quest att ta, gul prick = pågående mål. Den du tittar mot får namn och avstånd. Bara quests inom ~550 m.")
   ShowToggle("dirs", "Väderstreck (N, Ö, S, V)")
   ShowToggle("pin", "Din kartnål", "Nålen du satt på kartan (eller med /dl vag), med avstånd i yards.")
   UI.Toggle("compassWithHud", "Visa baren när kart-HUD:en är på (Shift+N)", "Kompassbaren kommer upp automatiskt tillsammans med kartan mitt på skärmen och försvinner när du stänger den.",
@@ -4264,7 +4265,7 @@ end
 -- targetens namnplatta syns på skärmen. När den är utanför bild (bakom dig)
 -- räknas den fram från hur mycket du har vridit dig sedan den syntes.
 ------------------------------------------------------------------------
-do -- egen del (håller nere antalet variabler på toppnivå, Lua tillåter max 200)
+;(function() -- egen funktion (Lua tillåter max 200 variabler per funktion) (håller nere antalet variabler på toppnivå, Lua tillåter max 200)
 local COMPASS_W = 520
 local compass
 local memory = {}          -- [guid] = { rel, facing, t } senast sedd riktning
@@ -4336,6 +4337,52 @@ end
 
 local function XFor(rel) return COMPASS_W / 2 - (rel / math.pi) * (COMPASS_W / 2) end
 
+-- Quests på kartan du står på: dina (pågående / klara att lämna in) och nya att ta.
+-- Läses om varje sekund. kind: "turnin" (?), "active" (prick), "new" (!)
+local questCache, questT = {}, 0
+local QUEST_MAX_YD = 600
+local function QuestPoints()
+  if GetTime() - questT < 1 then return questCache end
+  questT = GetTime()
+  local out = {}
+  local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+  if not map then questCache = out return out end
+  local seen = {}
+  if C_QuestLog and C_QuestLog.GetQuestsOnMap then
+    local ok, list = pcall(C_QuestLog.GetQuestsOnMap, map)
+    if ok and list then
+      for _, q in ipairs(list) do
+        if q.questID and q.x and q.y and not seen[q.questID] then
+          seen[q.questID] = true
+          local done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(q.questID)
+          local title = C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(q.questID)
+          out[#out + 1] = { map = map, x = q.x, y = q.y, kind = done and "turnin" or "active", title = title }
+        end
+      end
+    end
+  end
+  if C_QuestLine and C_QuestLine.GetAvailableQuestLines then
+    if C_QuestLine.RequestQuestLinesForMap then pcall(C_QuestLine.RequestQuestLinesForMap, map) end
+    local ok, lines = pcall(C_QuestLine.GetAvailableQuestLines, map)
+    if ok and lines then
+      for _, l in ipairs(lines) do
+        if l.questID and l.x and l.y and not seen[l.questID] then
+          seen[l.questID] = true
+          out[#out + 1] = { map = map, x = l.x, y = l.y, kind = "new", title = l.questName }
+        end
+      end
+    end
+  end
+  questCache = out
+  return out
+end
+
+local QUEST_TEX = {
+  turnin = "Interface\\GossipFrame\\ActiveQuestIcon",
+  new    = "Interface\\GossipFrame\\AvailableQuestIcon",
+  active = "Interface\\COMMON\\Indicator-Yellow",
+}
+
 local function CreateCompass()
   local f = CreateFrame("Frame", "FightLogCompass", UIParent)
   f:SetSize(COMPASS_W, 30)
@@ -4403,6 +4450,11 @@ local function CreateCompass()
   end
   -- fiender som slåss mot dig: små röda prickar
   f.enemies = {}
+  -- quests
+  f.quests = {}
+  f.questText = f:CreateFontString(nil, "OVERLAY")
+  f.questText:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  f.questText:SetTextColor(1, 0.82, 0.2)
   -- kartnål
   f.pin = f:CreateTexture(nil, "OVERLAY", nil, 5)
   f.pin:SetTexture("Interface\\Minimap\\Tracking\\None")
@@ -4525,6 +4577,41 @@ function FL.UpdateCompass()
     compass.pinText:Hide()
   end
 
+  -- quests: ? = lämna in, ! = ny quest, gul prick = pågående mål.
+  -- Den som ligger närmast rakt fram får namn och avstånd.
+  local nq, best, bestRel = 0, nil, 0.2
+  if Want("quests") then
+    for _, q in ipairs(QuestPoints()) do
+      local rel, dist = MapPointAngle(q.map, q.x, q.y)
+      if rel and dist and dist <= QUEST_MAX_YD then
+        nq = nq + 1
+        local t = compass.quests[nq]
+        if not t then
+          t = compass:CreateTexture(nil, "OVERLAY", nil, 5)
+          compass.quests[nq] = t
+        end
+        t:SetTexture(QUEST_TEX[q.kind])
+        local size = q.kind == "active" and 10 or 16
+        t:SetSize(size, size)
+        t:ClearAllPoints()
+        t:SetPoint("CENTER", compass, "LEFT", XFor(rel), 0)
+        -- närmare = tydligare
+        t:SetAlpha(1 - math.min(dist / QUEST_MAX_YD, 1) * 0.6)
+        t:Show()
+        if math.abs(rel) < bestRel then best, bestRel = { q = q, t = t, dist = dist }, math.abs(rel) end
+      end
+    end
+  end
+  for i = nq + 1, #compass.quests do compass.quests[i]:Hide() end
+  if best then
+    compass.questText:ClearAllPoints()
+    compass.questText:SetPoint("BOTTOM", best.t, "TOP", 0, 2)
+    compass.questText:SetText((best.q.title or "Quest") .. "  |cffaaaaaa" .. FL.FormatDist(best.dist) .. "|r")
+    compass.questText:Show()
+  else
+    compass.questText:Hide()
+  end
+
   -- target
   compass.hint:SetText("")
   if hasTarget and Want("target") then
@@ -4601,7 +4688,7 @@ function FL.ResetCompass()
     compass:SetPoint("TOP", UIParent, "TOP", 0, -70)
   end
 end
-end
+end)()
 
 ------------------------------------------------------------------------
 -- Händelser
