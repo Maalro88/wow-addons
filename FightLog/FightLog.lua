@@ -3372,6 +3372,7 @@ end
 -- nära dig. FightLog lär sig namnen på critters du ser (namnplatta, muspekare,
 -- target) och håller macron uppdaterad med de senast sedda.
 ------------------------------------------------------------------------
+do -- egen del (håller nere antalet variabler på toppnivå, Lua tillåter max 200)
 local CRITTER_MACRO = "Critter"
 local CRITTER_DEFAULT = { "Rabbit", "Squirrel", "Rat", "Hare", "Deer", "Prairie Dog", "Toad", "Chicken", "Sheep", "Cow" }
 
@@ -3457,6 +3458,7 @@ do
     -- nytt namn lärt: uppdatera macron (bara om den finns, aldrig i strid)
     if FL.critterDirty and not InCombatLockdown() then FL.UpdateCritterMacro(true) end
   end)
+end
 end
 
 ------------------------------------------------------------------------
@@ -3936,6 +3938,7 @@ end
 -- dina egna debuffs (gift, DoTs, Sunder, roots …) med tid kvar på varje
 -- fiende. Kräver att fiendernas namnplattor är på (tangenten V).
 ------------------------------------------------------------------------
+do -- egen del (håller nere antalet variabler på toppnivå, Lua tillåter max 200)
 local PLATE_ICON, PLATE_MAX_ICONS, COMBO_MAX = 18, 6, 5
 local plateFrames = {}   -- [nameplate] = vår ram
 
@@ -4080,6 +4083,7 @@ function FL.UpdatePlates()
     if not seen[plate] then f:Hide() end
   end
 end
+end
 
 ------------------------------------------------------------------------
 -- Kompassbar uppe i mitten (som i Assassin's Creed): var din target är i
@@ -4089,6 +4093,7 @@ end
 -- targetens namnplatta syns på skärmen. När den är utanför bild (bakom dig)
 -- räknas den fram från hur mycket du har vridit dig sedan den syntes.
 ------------------------------------------------------------------------
+do -- egen del (håller nere antalet variabler på toppnivå, Lua tillåter max 200)
 local COMPASS_W = 520
 local compass
 local memory = {}          -- [guid] = { rel, facing, t } senast sedd riktning
@@ -4363,6 +4368,7 @@ function FL.ResetCompass()
     compass:ClearAllPoints()
     compass:SetPoint("TOP", UIParent, "TOP", 0, -(db.compassY or 18))
   end
+end
 end
 
 ------------------------------------------------------------------------

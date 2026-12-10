@@ -16,6 +16,12 @@ foreach ($a in $Addons) {
   $vers += "$a $v"
 }
 
+# Kontroll med riktig Lua 5.1 innan något laddas upp
+if (Test-Path "$PSScriptRoot\.verktyg\lupa_pkg") {
+  python -I "$PSScriptRoot\.verktyg\kontrollera.py"
+  if ($LASTEXITCODE -ne 0) { Write-Host 'Fel i koden – inget publicerat.' -ForegroundColor Red; exit 1 }
+}
+
 git add -A
 if (-not (git status --porcelain)) { Write-Host 'Inget nytt att publicera.'; exit }
 $msg = ($vers -join ', ')
