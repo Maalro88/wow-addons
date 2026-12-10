@@ -3829,6 +3829,10 @@ local function SettingsHalsa()
     "En ryggsäck till höger om mana-/energibågen med antal lediga platser i alla väskor (grönt, orange vid 5 kvar, rött när fullt). Klicka för att öppna väskorna.",
     function() return db.arcBag ~= false end,
     function(v) db.arcBag = v end)
+  UI.Toggle("bagsAtArc", "Väskorna (B) öppnas vid ryggsäcken",
+    "Trycker du B öppnas alla väskor i ett fönster precis bredvid ryggsäcken vid resursbågen, i stället för nere i hörnet.",
+    function() return db.bagsAtArc ~= false end,
+    function(v) db.bagsAtArc = v if not v and UpdateContainerFrameAnchors then pcall(UpdateContainerFrameAnchors) end end)
   UI.Toggle("arcsAlways", "Visa bågarna hela tiden", "Av = bara i strid eller när hälsa/resurs inte är full.",
     function() return db.arcsAlways ~= false end,
     function(v) db.arcsAlways = v end)
@@ -5289,6 +5293,52 @@ local function CreateArcs()
   f.bag = bag
   f:Hide()
   return f
+end
+
+-- Väskfönstret (B) öppnas precis bredvid ryggsäcken vid resursbågen.
+-- Alla väskor i ett fönster (spelets "Combined Bags"). Spelet lägger om
+-- väskornas plats varje gång de öppnas, så platsen sätts efter det.
+function FL.PlaceBags()
+  if not db or db.bagsAtArc == false or not arcs or not arcs:IsShown() or not arcs.bag:IsShown() then return end
+  local combined = _G.ContainerFrameCombinedBags
+  if combined and combined:IsShown() then
+    combined:ClearAllPoints()
+    combined:SetPoint("LEFT", arcs.bag, "RIGHT", 10, 0)
+    return
+  end
+  -- separata väskor: staplade uppåt bredvid ryggsäcken
+  local prev
+  for i = 1, 13 do
+    local cf = _G["ContainerFrame" .. i]
+    if cf and cf:IsShown() then
+      cf:ClearAllPoints()
+      if prev then cf:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, 4)
+      else cf:SetPoint("BOTTOMLEFT", arcs.bag, "RIGHT", 10, -60) end
+      prev = cf
+    end
+  end
+end
+
+do
+  local hooked
+  local hf = CreateFrame("Frame")
+  hf:RegisterEvent("PLAYER_LOGIN")
+  hf:SetScript("OnEvent", function()
+    if hooked then return end
+    hooked = true
+    if UpdateContainerFrameAnchors then hooksecurefunc("UpdateContainerFrameAnchors", function() FL.PlaceBags() end) end
+    if _G.ContainerFrameCombinedBags then
+      _G.ContainerFrameCombinedBags:HookScript("OnShow", function() C_Timer.After(0, FL.PlaceBags) end)
+    end
+    for i = 1, 13 do
+      local cf = _G["ContainerFrame" .. i]
+      if cf then cf:HookScript("OnShow", function() C_Timer.After(0, FL.PlaceBags) end) end
+    end
+    -- alla väskor i ett fönster
+    if db and db.bagsAtArc ~= false and C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("combinedBags") == "0" then
+      pcall(C_CVar.SetCVar, "combinedBags", "1")
+    end
+  end)
 end
 
 local function UpdateArcs()
