@@ -3787,6 +3787,11 @@ local function RenderSettings()
     function(v) db.arcsAlways = v end)
   UI.Button("arcUp", "Bågar upp", function() FL.SetArcHeight((db.arcY or -40) + 10) end, 110)
   UI.Button("arcDown", "Bågar ner", function() FL.SetArcHeight((db.arcY or -40) - 10) end, 110, 130, true)
+  UI.Button("arcWide", "Bredare", function() FL.SetArcShape((db.arcW or 9) + 3, db.arcR or 150) end, 110)
+  UI.Button("arcThin", "Smalare", function() FL.SetArcShape((db.arcW or 9) - 3, db.arcR or 150) end, 110, 130, true)
+  UI.Button("arcOut", "Längre ut", function() FL.SetArcShape(db.arcW or 9, (db.arcR or 150) + 15) end, 110)
+  UI.Button("arcIn", "Närmare", function() FL.SetArcShape(db.arcW or 9, (db.arcR or 150) - 15) end, 110, 130, true)
+  UI.Small(string.format("Bågarna: %d px breda, %d px från karaktären. Vänster = hälsa (orange), höger = mana (blå) / energy (gul) / rage (röd).", db.arcW or 9, db.arcR or 150))
   UI.Toggle("unitPanel", "Spelarram med partyt ovanför",
     "Nere till vänster: du med namn, hälsa och resurs. Är du i party staplas de andra precis ovanför, lite mindre (klick = target). Shift+dra flyttar, utanför strid.",
     function() return db.unitPanel ~= false end,
@@ -4713,7 +4718,9 @@ end)()
 -- lite mindre. Shift+dra flyttar, Shift+högerklick öppnar inställningarna.
 ------------------------------------------------------------------------
 ;(function() -- egen funktion (Lua tillåter max 200 variabler per funktion)
-local SEGS, RADIUS, SPAN = 40, 150, math.rad(70)   -- 40 bitar, båge ±35°
+local SEGS, SPAN = 40, math.rad(70)   -- 40 bitar, båge ±35°
+local function Radius() return db.arcR or 150 end
+local function Thick() return db.arcW or 9 end
 local arcs, panel
 local POWER_COLOR = {
   [0] = { 0.25, 0.5, 1 },     -- mana
@@ -4736,9 +4743,9 @@ local function MakeArc(parent, side)
     local t = parent:CreateTexture(nil, "ARTWORK")
     t:SetColorTexture(1, 1, 1, 1)
     local ang = -SPAN / 2 + SPAN * (i - 1) / (SEGS - 1)   -- nerifrån och upp
-    local x = side * RADIUS * math.cos(ang)
-    local y = RADIUS * math.sin(ang)
-    t:SetSize(4, (RADIUS * SPAN / SEGS) + 1.5)
+    local x = side * Radius() * math.cos(ang)
+    local y = Radius() * math.sin(ang)
+    t:SetSize(Thick(), (Radius() * SPAN / SEGS) + 1.5)
     t:SetPoint("CENTER", parent, "CENTER", x, y)
     t:SetRotation(side * ang)
     a.segs[i] = t
@@ -4758,8 +4765,8 @@ local function PaintArc(a, frac, col, pulse)
 end
 
 local function CreateArcs()
-  local f = CreateFrame("Frame", "FightLogArcs", UIParent)
-  f:SetSize(RADIUS * 2 + 20, RADIUS * 2)
+  local f = CreateFrame("Frame", nil, UIParent)
+  f:SetSize(Radius() * 2 + 20, Radius() * 2)
   f:SetPoint("CENTER", UIParent, "CENTER", db.arcX or 0, db.arcY or -40)
   f:SetFrameStrata("BACKGROUND")
   f:EnableMouse(false)
@@ -4926,6 +4933,14 @@ function FL.ResetUnitPanel()
     arcs:ClearAllPoints()
     arcs:SetPoint("CENTER", UIParent, "CENTER", 0, -40)
   end
+end
+
+-- Ändrad tjocklek eller avstånd: bygg om bågarna
+function FL.SetArcShape(w, r)
+  db.arcW = math.max(3, math.min(24, w))
+  db.arcR = math.max(80, math.min(320, r))
+  if arcs then arcs:Hide() arcs = nil end
+  if FL.Refresh then FL.Refresh() end
 end
 
 function FL.SetArcHeight(y)
