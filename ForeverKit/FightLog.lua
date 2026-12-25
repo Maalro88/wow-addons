@@ -4323,6 +4323,35 @@ local function CreateWindow()
     f.catTabs[#f.catTabs + 1] = b
     x = x + w + 2
   end
+  -- flikraderna måste få plats i fönstret (engelska ord är ofta längre):
+  -- minska luften runt texten, och räcker inte det, mindre text
+  local function Fit(list)
+    if #list == 0 then return end
+    local avail = f:GetWidth() - 28
+    local function Sum()
+      local t = 0
+      for _, tb in ipairs(list) do t = t + tb.text:GetStringWidth() end
+      return t
+    end
+    local gap = 2
+    local pad = math.floor((avail - Sum() - gap * (#list - 1)) / #list)
+    if pad < 8 then
+      for _, tb in ipairs(list) do tb.text:SetFontObject("GameFontNormalSmall") end
+      pad = math.floor((avail - Sum() - gap * (#list - 1)) / #list)
+    end
+    pad = math.max(4, math.min(24, pad))
+    local px = 14
+    for _, tb in ipairs(list) do
+      local tw = tb.text:GetStringWidth() + pad
+      tb:SetWidth(tw)
+      local _, _, _, _, py = tb:GetPoint(1)
+      tb:ClearAllPoints()
+      tb:SetPoint("TOPLEFT", px, py or -75)
+      px = px + tw + gap
+    end
+  end
+  Fit(f.catTabs)
+  Fit(f.tabs)
   local sep = f:CreateTexture(nil, "ARTWORK")
   sep:SetColorTexture(0.22, 0.22, 0.27, 1)
   sep:SetPoint("TOPLEFT", 1, -102)
