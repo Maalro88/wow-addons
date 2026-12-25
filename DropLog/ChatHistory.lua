@@ -38,10 +38,19 @@ local function Setup()
     if not eb.dlHistory then
       eb.dlHistory = true
       if eb.SetHistoryLines then eb:SetHistoryLines(MAX_LINES) end   -- spelet sparar annars bara 32
-      -- lägg tillbaka det du skrivit förra gången
-      restoring = true
-      for _, line in ipairs(h) do eb:AddHistoryLine(line) end
-      restoring = false
+      -- lägg tillbaka det du skrivit förra gången. Görs första gången du öppnar
+      -- chattrutan (spelet tömmer/fyller själv historiken en stund efter /reload,
+      -- så görs det direkt vid start skrivs det över).
+      local function Restore(self)
+        if self.dlRestored then return end
+        self.dlRestored = true
+        if self.SetHistoryLines then self:SetHistoryLines(MAX_LINES) end
+        restoring = true
+        for _, line in ipairs(h) do pcall(self.AddHistoryLine, self, line) end
+        restoring = false
+      end
+      eb:HookScript("OnEditFocusGained", Restore)
+      eb:HookScript("OnShow", Restore)
       -- spara allt nytt du skickar
       hooksecurefunc(eb, "AddHistoryLine", function(_, text) Remember(text) end)
       -- pil upp/ner bläddrar direkt (utan Alt)
