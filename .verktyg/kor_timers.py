@@ -109,6 +109,7 @@ GetComboPoints = function() return 3 end
 bit = { band = function(a, b) return 0 end, bor = function(a, b) return 0 end, rshift = function(a) return 0 end, lshift = function(a) return 0 end }
 GetBindingAction = function() return "" end
 IsInRaid = function() return false end
+UnitStat = function() return 0 end
 GetNumGroupMembers = function() return 0 end
 C_ChatInfo = { RegisterAddonMessagePrefix = function() return true end, SendAddonMessage = function() end }
 UnitXP = function() return 100 end
@@ -192,7 +193,7 @@ run = L.eval('''function(src, name, addon, ns)
 end''')
 ns = L.eval('{}')
 load_errors = []
-for addon in ("DropLog", "FightLog"):
+for addon in ("ForeverKit",):
     toc = io.open(os.path.join(root, addon, addon + ".toc"), encoding="utf-8").read().splitlines()
     for line in toc:
         line = line.strip()
@@ -214,10 +215,10 @@ drive = L.eval(r'''function()
   -- 1) start-events (ADDON_LOADED, PLAYER_LOGIN, PLAYER_ENTERING_WORLD)
   for _, ev in ipairs({ "ADDON_LOADED", "VARIABLES_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }) do
     for _, s in ipairs(SCRIPTS) do
-      if s.s == "OnEvent" then try("OnEvent " .. ev, s.fn, s.f, ev, ev == "ADDON_LOADED" and "FightLog" or nil) end
+      if s.s == "OnEvent" then try("OnEvent " .. ev, s.fn, s.f, ev, ev == "ADDON_LOADED" and "ForeverKit" or nil) end
     end
     for _, s in ipairs(SCRIPTS) do
-      if s.s == "OnEvent" then try("OnEvent " .. ev, s.fn, s.f, ev, ev == "ADDON_LOADED" and "DropLog" or nil) end
+      if s.s == "OnEvent" then try("OnEvent " .. ev, s.fn, s.f, ev, ev == "ADDON_LOADED" and "ForeverKit" or nil) end
     end
   end
   -- 2) After-timers (kan lägga till fler) och tickers, flera varv
@@ -235,6 +236,17 @@ drive = L.eval(r'''function()
     end
   end
   for i, fn in ipairs(TICKERS) do try("ticker#" .. i, fn) end
+  -- 3b) öppna fönstret: varje sida och inställningskategori
+  if SlashCmdList.FIGHTLOG then
+    try("slash /fl", SlashCmdList.FIGHTLOG, "")
+    for t = 1, 12 do
+      FightLogDB.tab = t
+      for _, c in ipairs({ "delar", "strid", "ko", "fiender", "halsa", "kompass", "target", "data" }) do
+        FightLogDB.setCat = c
+        try("sida " .. t .. "/" .. c, function() SlashCmdList.FIGHTLOG("") SlashCmdList.FIGHTLOG("") end)
+      end
+    end
+  end
   -- 4) OnUpdate-skript
   for _, s in ipairs(SCRIPTS) do
     if s.s == "OnUpdate" then try("OnUpdate", s.fn, s.f, 0.1) end

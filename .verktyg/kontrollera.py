@@ -25,7 +25,7 @@ _G.issecretvalue = nil
 ''')
 run = L.eval('function(src, name, addon) local f, err = loadstring(src, name) if not f then return "KOMPILERING: " .. err end local ok, e = pcall(f, addon, {}) return ok and "OK" or ("VID START: " .. tostring(e)) end')
 bad = 0
-for addon in ("DropLog", "FightLog"):
+for addon in ("ForeverKit",):
     toc = io.open(os.path.join(root, addon, addon + ".toc"), encoding="utf-8").read().splitlines()
     for line in toc:
         line = line.strip()

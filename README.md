@@ -1,17 +1,25 @@
-# WoW Forever-addons: DropLog + FightLog
+# ForeverKit – an addon for WoW: Forever
 
-Två addons för **World of Warcraft: Forever**.
+**ForeverKit** (formerly DropLog + FightLog) is one addon for **World of Warcraft: Forever**. Every part can be turned on or off under `/fk` » Settings » Parts.
 
-- **DropLog**: loggar vad som droppar och var, droprate, vendor- och AH-värde, XP och kills till nästa nivå, kartpinnar och farm-session. Kart-HUD med Shift+N. Låsta items i väskan (Alt + högerklick). `/droplog`
-- **FightLog**: analys av dina fights, spellrådgivare och kö-ruta med nästa attacker, buff-timrar som barer, avbrott, rötter och räckviddsprickar. Fungerar för alla klasser. `/fl`
+- **Combat:** advisor and queue box with your next attacks, buff bars, range dots and combo points.
+- **Screen:** player, party and target frames, nameplates, compass bar, health/mana arcs and a backpack counter.
+- **Loot & map:** drops and drop rates in tooltips, target box, map pins, farm sessions, KartHUD (Shift+N), locked items (Alt + right-click) and chat history.
 
-## Installera och uppdatera
+Language: **English** by default. Pick **Svenska** at the top right of the window (`/fk`).
 
-1. Ladda ner **[zip-filen](https://github.com/Maalro88/wow-addons/archive/refs/heads/main.zip)**.
-2. Packa upp den: högerklicka och välj *Extrahera alla*.
-3. Kopiera mapparna **DropLog** och **FightLog** till `World of Warcraft\_forever_\Interface\AddOns`. Ersätt de gamla om du redan har dem.
-4. Starta spelet.
+## Install and update
 
-Gör samma sak när det kommer en ny version. Vill du slippa kopiera själv kan du dubbelklicka på **Uppdatera addons.bat** i zip-filen, så gör den steg 3 åt dig. I spelet visar `/guide` allt som finns och alla kommandon. DropLog säger till i chatten när någon i din guild eller grupp har en nyare version.
+**Easiest:** download the **[zip file](https://github.com/Maalro88/wow-addons/archive/refs/heads/main.zip)**, unzip it and double-click **Uppdatera addons.bat** with the game closed. It puts ForeverKit in the right folder, removes old DropLog/FightLog folders and moves your saved data over.
 
-Dina egna data, som loggade drops, fights och låsta saker, ligger i spelets `WTF`-mapp. Uppdateringen rör dem aldrig.
+By hand:
+1. Download and unzip the zip file.
+2. Copy the **ForeverKit** folder to `World of Warcraft\_forever_\Interface\AddOns`.
+3. Delete the **DropLog** and **FightLog** folders there if you have them (otherwise everything loads twice).
+4. Start the game. `/fk` opens the window, `/guide` shows everything.
+
+Your own data (drops, fights, locked items) lives in the game's `WTF` folder and is never touched by an update. When switching from DropLog/FightLog, the .bat file copies it over to ForeverKit.
+
+## På svenska
+
+Ladda ner zip-filen, packa upp och dubbelklicka på **Uppdatera addons.bat** med spelet stängt. Byt språk till Svenska uppe till höger i fönstret (`/fk`).

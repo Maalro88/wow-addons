@@ -32,7 +32,7 @@ local function Remember(text)
 end
 
 local function Setup()
-  if DropLogDB and DropLogDB.chatHistoryOff then return end
+  if (DropLogDB and DropLogDB.chatHistoryOff) or not FK_On("chat") then return end
   local h = DB()
   for _, eb in ipairs(EditBoxes()) do
     if not eb.dlHistory then
@@ -73,16 +73,16 @@ SlashCmdList.DROPLOGCHAT = function(msg)
   msg = strtrim(msg or ""):lower()
   if msg == "rensa" then
     wipe(DB())
-    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog|r: chatthistoriken är rensad (gäller efter /reload).")
+    DEFAULT_CHAT_FRAME:AddMessage(FKL"|cffff8844ForeverKit|r: chatthistoriken är rensad (gäller efter /reload).")
   elseif msg == "av" then
     DropLogDB.chatHistoryOff = true
-    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog|r: chatthistoriken sparas inte längre (efter /reload).")
+    DEFAULT_CHAT_FRAME:AddMessage(FKL"|cffff8844ForeverKit|r: chatthistoriken sparas inte längre (efter /reload).")
   elseif msg == "på" or msg == "pa" then
     DropLogDB.chatHistoryOff = nil
-    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog|r: chatthistoriken sparas igen (efter /reload).")
+    DEFAULT_CHAT_FRAME:AddMessage(FKL"|cffff8844ForeverKit|r: chatthistoriken sparas igen (efter /reload).")
   else
-    DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff66ccffDropLog|r: %d rader sparade. Pil upp/ner i chattrutan bläddrar. " ..
-      "|cffffffff/chatthistorik rensa|r · |cffffffffav|r · |cffffffffpå|r", #DB()))
+    DEFAULT_CHAT_FRAME:AddMessage(string.format(FKL"|cffff8844ForeverKit|r: %d rader sparade. Pil upp/ner i chattrutan bläddrar. " ..
+      FKL"|cffffffff/chatthistorik rensa|r · |cffffffffav|r · |cffffffffpå|r", #DB()))
   end
 end
 

@@ -1,5 +1,5 @@
 @echo off
-rem Hamtar senaste DropLog + FightLog och lagger dem i World of Warcraft: Forever.
+rem Hamtar senaste ForeverKit och lagger dem i World of Warcraft: Forever.
 rem Dubbelklicka pa den har filen nar det finns en ny version.
 title Uppdatera WoW-addons
 set "PS1=%TEMP%\uppdatera-wow-addons.ps1"

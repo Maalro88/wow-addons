@@ -1,11 +1,11 @@
-﻿# För Robin: kopierar DropLog + FightLog från spelmappen hit och laddar upp dem.
+﻿# För Robin: kopierar ForeverKit från spelmappen hit och laddar upp den.
 # Kör:  .\publicera.ps1            (meddelandet blir versionerna)
 #       .\publicera.ps1 "Buff-barer"
 param([string]$Meddelande)
 
 $ErrorActionPreference = 'Stop'
 $Src    = 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns'
-$Addons = @('DropLog', 'FightLog')
+$Addons = @('ForeverKit')
 Set-Location $PSScriptRoot
 
 $vers = @()

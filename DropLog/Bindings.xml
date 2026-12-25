@@ -1,5 +1,0 @@
-<Bindings>
-  <Binding name="KARTHUD_TOGGLE" header="KARTHUD">
-    KartHUD_Toggle()
-  </Binding>
-</Bindings>

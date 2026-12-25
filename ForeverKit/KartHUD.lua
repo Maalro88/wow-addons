@@ -204,7 +204,12 @@ local function Disable()
 end
 
 function HUD.Toggle()
-  if active then Disable() else Enable() end
+  if active then Disable() elseif FK_On("hud") then Enable() end
+end
+-- slås delen av i menyn: stäng HUD:en och göm knappen vid minikartan
+function HUD.SetEnabled(on)
+  if not on and active then Disable() end
+  if button then button:SetShown(on and true or false) end
 end
 KartHUD_Toggle = HUD.Toggle   -- för tangentbindningen
 function HUD.IsActive() return active end   -- FightLogs kompassbar visas när HUD:en är på
@@ -280,10 +285,10 @@ local function CreateButton()
   b:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("KartHUD")
-    GameTooltip:AddLine("Klick: stor genomskinlig karta mitt på skärmen", 1, 1, 1)
-    GameTooltip:AddLine("Högerklick: guiden (allt som finns och hur det används)", 1, 1, 1)
-    GameTooltip:AddLine("Shift + dra: flytta knappen", 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("/hud hjälp – genomskinlighet, storlek, rotation", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine(FKL"Klick: stor genomskinlig karta mitt på skärmen", 1, 1, 1)
+    GameTooltip:AddLine(FKL"Högerklick: guiden (allt som finns och hur det används)", 1, 1, 1)
+    GameTooltip:AddLine(FKL"Shift + dra: flytta knappen", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine(FKL"/hud hjälp – genomskinlighet, storlek, rotation", 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -294,8 +299,8 @@ end
 ------------------------------------------------------------------------
 -- /hud
 ------------------------------------------------------------------------
-BINDING_HEADER_KARTHUD = "KartHUD (DropLog)"
-BINDING_NAME_KARTHUD_TOGGLE = "Visa/dölj kart-HUD"
+BINDING_HEADER_KARTHUD = FKL"KartHUD (DropLog)"
+BINDING_NAME_KARTHUD_TOGGLE = FKL"Visa/dölj kart-HUD"
 
 SLASH_KARTHUD1 = "/hud"
 SlashCmdList.KARTHUD = function(msg)
@@ -305,82 +310,82 @@ SlashCmdList.KARTHUD = function(msg)
   if cmd == "alfa" or cmd == "alpha" then
     local v = tonumber(val)
     if v then c.alpha = math.max(0, math.min(100, v)) / 100 end
-    Print(string.format("Terrängen: %d%% synlig (pinnarna syns alltid fullt). 0 = bara pinnar.", c.alpha * 100))
+    Print(string.format(FKL"Terrängen: %d%% synlig (pinnarna syns alltid fullt). 0 = bara pinnar.", c.alpha * 100))
     Reapply()
   elseif cmd == "storlek" or cmd == "size" then
     local v = tonumber(val)
     if v then c.size = math.max(30, math.min(100, v)) / 100 end
-    Print(string.format("Storlek: %d%% av skärmens höjd.", c.size * 100))
+    Print(string.format(FKL"Storlek: %d%% av skärmens höjd.", c.size * 100))
     Reapply()
   elseif cmd == "rotera" or cmd == "rotate" then
     c.rotate = not c.rotate
-    Print(c.rotate and "Kartan vrids med dig i HUD-läge." or "Kartan är fast (norr uppåt) i HUD-läge.")
+    Print(c.rotate and FKL"Kartan vrids med dig i HUD-läge." or FKL"Kartan är fast (norr uppåt) i HUD-läge.")
     Reapply()
   elseif cmd == "pil" or cmd == "y" then
     local v = tonumber(val)
     if v then c.y = math.max(-40, math.min(40, v)) / 100 end
-    Print(string.format("Pilen sitter %d%% av skärmhöjden under mitten. Större tal = längre ner (t.ex. /hud pil 15).", c.y * 100))
+    Print(string.format(FKL"Pilen sitter %d%% av skärmhöjden under mitten. Större tal = längre ner (t.ex. /hud pil 15).", c.y * 100))
     Reapply()
   elseif cmd == "omraden" or cmd == "områden" or cmd == "areas" then
     c.areas = not c.areas
-    Print(c.areas and "Quest-områdena (blå kant/ring) visas i HUD:en." or "Quest-områdena döljs i HUD:en – bara pinnar.")
+    Print(c.areas and FKL"Quest-områdena (blå kant/ring) visas i HUD:en." or FKL"Quest-områdena döljs i HUD:en – bara pinnar.")
     Reapply()
   elseif cmd == "inne" or cmd == "inomhus" then
     c.indoorShade = c.indoorShade == false
     if c.indoorShade == false and HUD.ResetPinLook then HUD.ResetPinLook() end
     local n = 0
     for _ in pairs(DropLogDB.indoor or {}) do n = n + 1 end
-    Print((c.indoorShade ~= false and "Pinnar i byggnader tonas grått när du står utanför." or "Pinnarna visas alltid som vanligt.")
-      .. string.format(" (%d platser inlärda)", n))
+    Print((c.indoorShade ~= false and FKL"Pinnar i byggnader tonas grått när du står utanför." or FKL"Pinnarna visas alltid som vanligt.")
+      .. string.format(FKL" (%d platser inlärda)", n))
   elseif cmd == "test" then
     -- Testa varifrån något kommer: växla pinnlagret och terrängen var för sig
-    if not active then Print("Öppna HUD:en först (Shift+N).") return end
+    if not active then Print(FKL"Öppna HUD:en först (Shift+N).") return end
     local step = (HUD.testStep or 0) % 3 + 1
     HUD.testStep = step
     if step == 1 then
       pinLayer:Hide()
       Minimap:SetAlpha(c.alpha)
-      Print("Test 1/3: PINNLAGRET DOLT. Syns linjerna fortfarande? Då kommer de från minikartan. Skriv /hud test igen.")
+      Print(FKL"Test 1/3: PINNLAGRET DOLT. Syns linjerna fortfarande? Då kommer de från minikartan. Skriv /hud test igen.")
     elseif step == 2 then
       pinLayer:Show()
       Minimap:Hide()
-      Print("Test 2/3: MINIKARTAN DOLD (bara pinnar). Syns linjerna? Då kommer de från en pinne/ett addon. Skriv /hud test igen.")
+      Print(FKL"Test 2/3: MINIKARTAN DOLD (bara pinnar). Syns linjerna? Då kommer de från en pinne/ett addon. Skriv /hud test igen.")
     else
       Minimap:Show()
       pinLayer:Show()
-      Print("Test 3/3: allt tillbaka som vanligt.")
+      Print(FKL"Test 3/3: allt tillbaka som vanligt.")
     end
   elseif cmd == "debug" then
-    Print(string.format("HUD %s · terräng %d%% · minikartans alfa nu %.2f · mask: %s",
-      active and "på" or "av", c.alpha * 100, Minimap:GetAlpha(), c.alpha <= 0 and "genomskinlig" or "rund"))
+    Print(string.format(FKL"HUD %s · terräng %d%% · minikartans alfa nu %.2f · mask: %s",
+      active and FKL"på" or FKL"av", c.alpha * 100, Minimap:GetAlpha(), c.alpha <= 0 and "genomskinlig" or "rund"))
     if saved then
-      Print(string.format("Gömda ramar: %d · lyfta pinnar: %d · gömda texturer: %d",
+      Print(string.format(FKL"Gömda ramar: %d · lyfta pinnar: %d · gömda texturer: %d",
         #saved.hidden, #saved.moved, #saved.regions))
       for i, ch in ipairs(saved.hidden) do
         if i > 12 then break end
-        Print(string.format("  gömd: %s (%dx%d)", ch:GetName() or "namnlös", ch:GetWidth() or 0, ch:GetHeight() or 0))
+        Print(string.format(FKL"  gömd: %s (%dx%d)", ch:GetName() or FKL"namnlös", ch:GetWidth() or 0, ch:GetHeight() or 0))
       end
     end
     for _, ch in ipairs({ Minimap:GetChildren() }) do
-      Print(string.format("  kvar på kartan: %s (%dx%d) %s", ch:GetName() or "namnlös",
+      Print(string.format(FKL"  kvar på kartan: %s (%dx%d) %s", ch:GetName() or FKL"namnlös",
         ch:GetWidth() or 0, ch:GetHeight() or 0, ch:IsShown() and "synlig" or "dold"))
     end
-    Print("Tips: håll musen över en blå linje och skriv /fstack – då syns vilken ram som ritar den.")
+    Print(FKL"Tips: håll musen över en blå linje och skriv /fstack – då syns vilken ram som ritar den.")
   elseif cmd == "knapp" then
     c.btnPos = nil
     if button then button:Hide() button = nil end
     CreateButton()
-    Print("Knappen är tillbaka vid minikartan.")
+    Print(FKL"Knappen är tillbaka vid minikartan.")
   elseif cmd == "hjalp" or cmd == "hjälp" or cmd == "help" then
-    Print("Shift+N eller /hud – visa/dölj")
-    Print("/hud alfa 0 – bara pinnarna (standard). Högre värde (t.ex. 30) visar terrängen och spelets egna ört-/malmprickar")
-    Print("/hud storlek 60 – storlek i % av skärmens höjd (30–100)")
-    Print("/hud rotera – kartan vrids med dig / norr uppåt")
-    Print("/hud pil 11 – hur långt under mitten pilen sitter (% av skärmhöjden), så den hamnar vid fötterna")
-    Print("/hud områden – visa/dölj de blå quest-områdena i HUD:en (dolda som standard)")
-    Print("/hud inne – av/på: pinnar i byggnader blir grå när du står utanför (lär sig var byggnaderna är när du går in)")
-    Print("/hud knapp – flytta tillbaka knappen till minikartan")
-    Print("Tangent: Esc » Key Bindings » AddOns » KartHUD")
+    Print(FKL"Shift+N eller /hud – visa/dölj")
+    Print(FKL"/hud alfa 0 – bara pinnarna (standard). Högre värde (t.ex. 30) visar terrängen och spelets egna ört-/malmprickar")
+    Print(FKL"/hud storlek 60 – storlek i % av skärmens höjd (30–100)")
+    Print(FKL"/hud rotera – kartan vrids med dig / norr uppåt")
+    Print(FKL"/hud pil 11 – hur långt under mitten pilen sitter (% av skärmhöjden), så den hamnar vid fötterna")
+    Print(FKL"/hud områden – visa/dölj de blå quest-områdena i HUD:en (dolda som standard)")
+    Print(FKL"/hud inne – av/på: pinnar i byggnader blir grå när du står utanför (lär sig var byggnaderna är när du går in)")
+    Print(FKL"/hud knapp – flytta tillbaka knappen till minikartan")
+    Print(FKL"Tangent: Esc » Key Bindings » AddOns » KartHUD")
   else
     HUD.Toggle()
   end
@@ -513,17 +518,18 @@ ev:RegisterEvent("PLAYER_LOGOUT")
 ev:SetScript("OnEvent", function(_, event)
   if event == "PLAYER_LOGIN" then
     CreateButton()
+    if not FK_On("hud") then HUD.SetEnabled(false) end
     -- Shift+N som tangent, en gång (sedan bestämmer du själv i Key Bindings)
     local c = Cfg()
     if not c.keySet and not InCombatLockdown() then
-      local key = "SHIFT-N"
+      local key = FKL"SHIFT-N"
       local before = GetBindingAction(key)
       if before == "" or before == "KARTHUD_TOGGLE" then
         SetBinding(key, "KARTHUD_TOGGLE")
         SaveBindings(GetCurrentBindingSet())
-        Print("Shift+N visar/döljer kart-HUD:en.")
+        Print(FKL"Shift+N visar/döljer kart-HUD:en.")
       else
-        Print(string.format("Shift+N används redan till \"%s\" – välj en tangent i Esc » Key Bindings » AddOns » KartHUD, eller använd knappen vid minikartan.",
+        Print(string.format(FKL"Shift+N används redan till \"%s\" – välj en tangent i Esc » Key Bindings » AddOns » KartHUD, eller använd knappen vid minikartan.",
           _G["BINDING_NAME_" .. before] or before))
       end
       c.keySet = true

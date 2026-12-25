@@ -8,12 +8,12 @@ local shown = {}
 
 -- Första addon i texten som inte är felloggen själv
 local function Addon(text)
-  if not text then return "okänt" end
+  if not text then return FKL"okänt" end
   for path, name in text:gmatch("(AddOns[\\/]([^\\/]+)[\\/][^%]:]*)") do
     if not path:find("ErrorLog") then return name end
   end
   -- "Lua Taint: FightLog" i spelets eget felmeddelande
-  return text:match("Lua Taint: ([%w_]+)") or "okänt"
+  return text:match("Lua Taint: ([%w_]+)") or FKL"okänt"
 end
 
 local function Store(msg)
@@ -24,7 +24,7 @@ local function Store(msg)
   for _, e in ipairs(list) do
     if e.msg == msg then
       e.count = (e.count or 1) + 1
-      e.last = date and date("%Y-%m-%d %H:%M:%S") or e.last
+      e.last = date and date(FKL"%Y-%m-%d %H:%M:%S") or e.last
       return e, false
     end
   end
@@ -32,7 +32,7 @@ local function Store(msg)
   local e = {
     msg = msg, stack = stack, count = 1,
     addon = Addon(stack) ~= "okänt" and Addon(stack) or Addon(msg),
-    first = date and date("%Y-%m-%d %H:%M:%S") or "",
+    first = date and date(FKL"%Y-%m-%d %H:%M:%S") or "",
   }
   e.last = e.first
   table.insert(list, 1, e)
@@ -56,14 +56,14 @@ SlashCmdList.DROPLOGERRORS = function(arg)
   if arg == "rensa" then
     if DropLogDB then DropLogDB.errors = {} end
     wipe(shown)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog|r: fellistan är tömd.")
+    DEFAULT_CHAT_FRAME:AddMessage(FKL"|cffff8844ForeverKit|r: fellistan är tömd.")
     return
   end
   if #list == 0 then
-    DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog|r: inga fel sparade.")
+    DEFAULT_CHAT_FRAME:AddMessage(FKL"|cffff8844ForeverKit|r: inga fel sparade.")
     return
   end
-  DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff66ccffDropLog|r: %d olika fel (senaste först). /fel rensa tömmer.", #list))
+  DEFAULT_CHAT_FRAME:AddMessage(string.format(FKL"|cffff8844ForeverKit|r: %d olika fel (senaste först). /fel rensa tömmer.", #list))
   for i = 1, math.min(8, #list) do
     local e = list[i]
     DEFAULT_CHAT_FRAME:AddMessage(string.format("|cffff6666%s|r ×%d: %s", e.addon or "?", e.count or 1,

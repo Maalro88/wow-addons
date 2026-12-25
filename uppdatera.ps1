@@ -1,4 +1,4 @@
-﻿# Uppdaterar DropLog och FightLog i World of Warcraft: Forever.
+﻿# Uppdaterar ForeverKit i World of Warcraft: Forever (f.d. DropLog + FightLog).
 # Körs av "Uppdatera addons.bat" – hämtas på nytt varje gång, så den här filen
 # kan förbättras utan att du behöver en ny .bat.
 #
@@ -7,7 +7,8 @@
 $ErrorActionPreference = 'Stop'
 $Repo   = 'Maalro88/wow-addons'
 $Branch = 'main'
-$Addons = @('DropLog', 'FightLog')
+$Addons = @('ForeverKit')
+$Old    = @('DropLog', 'FightLog')   # ersatta av ForeverKit
 $Saved  = Join-Path $env:APPDATA 'wow-addons-sokvag.txt'
 
 function Write-Rad($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
@@ -59,6 +60,12 @@ try {
   exit
 }
 
+# --- Spelet måste vara stängt (annars skriver det över den flyttade datan) -
+while (Get-Process -Name 'Wow*' -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -notlike 'WowVoice*' }) {
+  Write-Rad 'World of Warcraft är igång. Stäng spelet och tryck Enter (Ctrl+C avbryter).' Yellow
+  Read-Host | Out-Null
+}
+
 # --- Hämta senaste versionen -------------------------------------------------
 Write-Rad "Hämtar senaste versionen från github.com/$Repo ..." Cyan
 $tmp = Join-Path $env:TEMP ('wow-addons-' + [guid]::NewGuid().ToString('N'))
@@ -81,6 +88,32 @@ try {
     if (-not $old)          { Write-Rad ("  {0,-9} installerad  {1}" -f $a, $new) Green }
     elseif ($old -ne $new)  { Write-Rad ("  {0,-9} {1}  ->  {2}" -f $a, $old, $new) Green }
     else                    { Write-Rad ("  {0,-9} redan senaste ({1})" -f $a, $new) }
+  }
+
+  # gamla mappar bort (annars laddas allt två gånger)
+  foreach ($o in $Old) {
+    $p = Join-Path $addOnsDir $o
+    if (Test-Path $p) { Remove-Item -Recurse -Force $p; Write-Rad ("  {0,-9} borttagen (ingår nu i ForeverKit)" -f $o) }
+  }
+
+  # sparad data: DropLog.lua + FightLog.lua -> ForeverKit.lua (en gång per konto)
+  $wtf = Join-Path (Split-Path (Split-Path $addOnsDir -Parent) -Parent) 'WTF\Account'
+  if (Test-Path $wtf) {
+    Get-ChildItem $wtf -Directory | ForEach-Object {
+      $sv = Join-Path $_.FullName 'SavedVariables'
+      $new = Join-Path $sv 'ForeverKit.lua'
+      if ((Test-Path $sv) -and -not (Test-Path $new)) {
+        $parts = @()
+        foreach ($o in $Old) {
+          $f = Join-Path $sv "$o.lua"
+          if (Test-Path $f) { $parts += [IO.File]::ReadAllText($f) }
+        }
+        if ($parts.Count -gt 0) {
+          [IO.File]::WriteAllText($new, ($parts -join "`n"), (New-Object Text.UTF8Encoding($false)))
+          Write-Rad ("  Sparad data flyttad till ForeverKit ({0})" -f $_.Name) Green
+        }
+      }
+    }
   }
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

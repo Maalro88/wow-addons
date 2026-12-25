@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: |cffff8844ForeverKit|r
+## Notes: Combat advisor, unit frames, nameplates, compass bar, health arcs, loot log, map HUD and more for WoW: Forever. Every part can be turned on or off. /fk
+## Notes-svSE: Stridsrådgivare, ramar, namnplattor, kompassbar, hälsobågar, lootlogg, kart-HUD med mera för WoW: Forever. Varje del kan slås av och på. /fk
+## Author: Robin
+## Version: 2.0.0
+## OptionalDeps: Auctionator
+## SavedVariables: DropLogDB, FightLogDB
+
+Locale.lua
+Locale_en.lua
+ErrorLog.lua
+DropLog.lua
+KartHUD.lua
+Guide.lua
+ChatHistory.lua
+FightLog.lua

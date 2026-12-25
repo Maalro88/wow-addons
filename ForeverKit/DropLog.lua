@@ -60,7 +60,7 @@ local function MapName(mapID)
   if not mapID then return "?" end
   if mapNameCache[mapID] == nil then
     local info = C_Map.GetMapInfo(mapID)
-    mapNameCache[mapID] = info and info.name or ("Karta " .. mapID)
+    mapNameCache[mapID] = info and info.name or (FKL"Karta " .. mapID)
   end
   return mapNameCache[mapID]
 end
@@ -120,8 +120,8 @@ local function Money(copper)
   copper = math.floor((copper or 0) + 0.5)
   if GetCoinTextureString then return GetCoinTextureString(copper) end
   local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
-  if g > 0 then return string.format("%dg %ds", g, s) end
-  if s > 0 then return string.format("%ds %dc", s, c) end
+  if g > 0 then return string.format(FKL"%dg %ds", g, s) end
+  if s > 0 then return string.format(FKL"%ds %dc", s, c) end
   return c .. "c"
 end
 
@@ -325,13 +325,13 @@ local function XPText(own)
   local nextLvl = UnitLevel("player") + 1
   local xp, fromLvl = XPPerKill(own)
   if not xp then
-    return string.format("%d XP kvar till nivå %d · döda en så räknas antalet ut",
+    return string.format(FKL"%d XP kvar till nivå %d · döda en så räknas antalet ut",
       UnitXPMax("player") - UnitXP("player"), nextLvl)
   end
-  if xp < 1 then return "Ger ingen XP" end
+  if xp < 1 then return FKL"Ger ingen XP" end
   local kills = KillsToLevel(xp)
-  local note = fromLvl ~= UnitLevel("player") and string.format(" |cff999999(XP från nivå %d)|r", fromLvl) or ""
-  return string.format("Döda |cffffffff~%d|r till nivå %d · %d XP/kill%s",
+  local note = fromLvl ~= UnitLevel("player") and string.format(FKL" |cff999999(XP från nivå %d)|r", fromLvl) or ""
+  return string.format(FKL"Döda |cffffffff~%d|r till nivå %d · %d XP/kill%s",
     kills, nextLvl, math.floor(xp + 0.5), note)
 end
 
@@ -341,7 +341,7 @@ local function CharXPText()
   if max == 0 then return end
   local rested = GetXPExhaustion() or 0
   local restedText = rested > 0 and string.format(" · utvilad %d", rested) or ""
-  return string.format("Nivå %d: %d / %d XP (%d%%) · %d kvar%s",
+  return string.format(FKL"Nivå %d: %d / %d XP (%d%%) · %d kvar%s",
     UnitLevel("player"), cur, max, math.floor(cur / max * 100), max - cur, restedText)
 end
 
@@ -360,7 +360,7 @@ local function NameFor(guid, kind, id)
     return "NPC " .. id
   end
   if lastCast and GetTime() - lastCast.t < 15 then return lastCast.name end
-  return "Objekt " .. id
+  return FKL"Objekt " .. id
 end
 
 local function RecordDrop(s, itemID, qty, link, mapID, x, y)
@@ -407,7 +407,7 @@ end
 local function OnFishing(mapID, x, y)
   if not mapID then return end
   local key = "f" .. mapID
-  local s = GetSrc(key, "fish", "Fiske: " .. MapName(mapID))
+  local s = GetSrc(key, "fish", FKL"Fiske: " .. MapName(mapID))
   s.opened = s.opened + 1
   lastLoot = { keys = { key }, t = GetTime() }
   s.last = { mapID, x, y }
@@ -544,7 +544,7 @@ local function BagButtons()
     if f and f:IsShown() and not f.EnumerateValidItems and f:GetName() then
       local bag = f:GetID()
       for i = 1, tonumber(f.size) or 36 do
-        local b = _G[f:GetName() .. "Item" .. i]
+        local b = _G[f:GetName() .. FKL"Item" .. i]
         if not b then break end
         map[bag .. ":" .. b:GetID()] = b
       end
@@ -670,7 +670,7 @@ function DL.CheckBags()
     for _, m in ipairs(marks) do
       parts[#parts + 1] = string.format("%d) %s %s", m.rank, m.link or "?", Money(m.value))
     end
-    Print(string.format("Väskan är full. %s i looten är värd %s. Billigast att kasta: %s",
+    Print(string.format(FKL"Väskan är full. %s i looten är värd %s. Billigast att kasta: %s",
       bestLink or "?", Money(bestLoot), table.concat(parts, "  ")))
   end
 end
@@ -680,7 +680,7 @@ function DL.AddDiscardLine(tt)
   local owner = tt.GetOwner and tt:GetOwner()
   local m = owner and owner.dlMark
   if not m or not bagHi.active then return end
-  tt:AddLine(string.format("|cffff5555DropLog: förslag att kasta #%d|r – värd %s, looten %s",
+  tt:AddLine(string.format(FKL"|cffff5555DropLog: förslag att kasta #%d|r – värd %s, looten %s",
     m.rank, Money(m.value), Money(bagHi.bestLoot)), 1, 1, 1, true)
   tt:Show()
 end
@@ -702,7 +702,7 @@ end
 local merchantOpen = false
 local LOCK_ICON = "Interface\\Buttons\\LockButton-Locked-Up"
 
-local function LockOf(itemID) return itemID and db.locks and db.locks[itemID] end
+local function LockOf(itemID) return FK_On("locks") and itemID and db.locks and db.locks[itemID] end
 DL.LockOf = LockOf
 
 local function SlotItemID(bag, slot)
@@ -711,9 +711,9 @@ local function SlotItemID(bag, slot)
 end
 
 StaticPopupDialogs["DROPLOG_LOCK"] = {
-  text = "Lås %s\n\nVarför? (valfritt, visas i tooltipen)",
-  button1 = "Lås",
-  button2 = "Avbryt",
+  text = FKL"Lås %s\n\nVarför? (valfritt, visas i tooltipen)",
+  button1 = FKL"Lås",
+  button2 = FKL"Avbryt",
   hasEditBox = true,
   maxLetters = 120,
   OnAccept = function(self, data)
@@ -721,7 +721,7 @@ StaticPopupDialogs["DROPLOG_LOCK"] = {
     local msg = eb and eb:GetText() or ""
     db.locks = db.locks or {}
     db.locks[data.id] = { msg = (msg ~= "" and msg or nil), t = time() }
-    Print(string.format("Låste %s%s", data.link or "?", msg ~= "" and (" – " .. msg) or ""))
+    Print(string.format(FKL"Låste %s%s", data.link or "?", msg ~= "" and (" – " .. msg) or ""))
     DL.RefreshLocks()
   end,
   EditBoxOnEnterPressed = function(self)
@@ -738,7 +738,7 @@ function DL.ToggleLock(bag, slot)
   if not id then return end
   if LockOf(id) then
     db.locks[id] = nil
-    Print("Låste upp " .. (link or "?"))
+    Print(FKL"Låste upp " .. (link or "?"))
     DL.RefreshLocks()
   else
     StaticPopup_Show("DROPLOG_LOCK", link or "?", nil, { id = id, link = link })
@@ -759,8 +759,8 @@ local function GetShield(b)
     local bag, slot = self.bag, self.slot
     if button == "RightButton" and IsAltKeyDown() then DL.ToggleLock(bag, slot) return end
     local lock = LockOf(SlotItemID(bag, slot))
-    Print("Låst – säljs inte" .. (lock and lock.msg and (": " .. lock.msg) or "") ..
-      ". |cffaaaaaaAlt + högerklick låser upp.|r")
+    Print(FKL"Låst – säljs inte" .. (lock and lock.msg and (": " .. lock.msg) or "") ..
+      FKL". |cffaaaaaaAlt + högerklick låser upp.|r")
   end)
   s:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -773,6 +773,7 @@ local function GetShield(b)
 end
 
 -- Lås-märken på knapparna + klick-krok (Alt + högerklick) på nya knappar
+function DL_RefreshLocksSafe() if DL.RefreshLocks then DL.RefreshLocks() end end
 function DL.RefreshLocks()
   if not db then return end
   for key, b in pairs(BagButtons()) do
@@ -821,16 +822,16 @@ hooksecurefunc("StaticPopup_Show", function(which)
   if not lock then return end
   StaticPopup_Hide(which)
   ClearCursor()   -- saken går tillbaka till sin plats
-  Print(string.format("|cffff5555%s är låst och raderas inte|r%s. |cffaaaaaaAlt + högerklick i väskan låser upp.|r",
-    link or "Saken", lock.msg and (" – " .. lock.msg) or ""))
+  Print(string.format(FKL"|cffff5555%s är låst och raderas inte|r%s. |cffaaaaaaAlt + högerklick i väskan låser upp.|r",
+    link or FKL"Saken", lock.msg and (" – " .. lock.msg) or ""))
 end)
 
 -- Rad i tooltipen
 function DL.AddLockLine(tt, itemID)
   local lock = LockOf(itemID)
   if not lock then return end
-  tt:AddLine("|T" .. LOCK_ICON .. ":14:14|t |cffffd133Låst|r" .. (lock.msg and ("|cffffffff: " .. lock.msg .. "|r") or ""), 1, 1, 1, true)
-  tt:AddLine("|cff888888Alt + högerklick i väskan låser upp|r")
+  tt:AddLine("|T" .. LOCK_ICON .. FKL":14:14|t |cffffd133Låst|r" .. (lock.msg and ("|cffffffff: " .. lock.msg .. "|r") or ""), 1, 1, 1, true)
+  tt:AddLine(FKL"|cff888888Alt + högerklick i väskan låser upp|r")
   tt:Show()
 end
 
@@ -896,7 +897,7 @@ end
 ------------------------------------------------------------------------
 local function AddonVersion(name)
   local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
-  local ok, v = pcall(get, name, "Version")
+  local ok, v = pcall(get, name, FKL"Version")
   return ok and v or nil
 end
 
@@ -912,17 +913,18 @@ local function NewerVersion(a, b)
 end
 
 local function HelloMsg()
-  return "H^" .. PROTO .. "^" .. (AddonVersion("DropLog") or "") .. "^" .. (AddonVersion("FightLog") or "")
+  return "H^" .. PROTO .. "^" .. (AddonVersion("ForeverKit") or "") .. "^" .. (AddonVersion("ForeverKit") or "")
 end
 
 local told = {}
 local function CheckVersions(sender, dlv, flv)
-  for name, theirs in pairs({ DropLog = dlv, FightLog = flv }) do
+  -- båda fälten bär ForeverKits version (äldre versioner skickade DropLog/FightLog: de är alltid äldre)
+  for name, theirs in pairs({ ForeverKit = dlv }) do
     local mine = AddonVersion(name)
     if theirs and theirs ~= "" and NewerVersion(theirs, mine or "0") and not told[name .. theirs] then
       told[name .. theirs] = true
-      Print(string.format("|cffffd133Ny version av %s finns: %s|r (du har %s, %s har den). " ..
-        "Ladda ner den från |cffffffffgithub.com/Maalro88/wow-addons|r (Code » Download ZIP) och lägg DropLog + FightLog i AddOns.", name, theirs, mine or "ingen", Ambiguate(sender, "none")))
+      Print(string.format(FKL"|cffffd133Ny version av %s finns: %s|r (du har %s, %s har den). " ..
+        FKL"Ladda ner den från |cffffffffgithub.com/Maalro88/wow-addons|r (Code » Download ZIP) och lägg mappen ForeverKit i AddOns.", name, theirs, mine or "ingen", Ambiguate(sender, "none")))
     end
   end
 end
@@ -1080,12 +1082,12 @@ end
 -- Delad data: droprate och värde räknas på allas kills, men antal kills och
 -- drops visas bara för dina egna – ingen ser hur mycket någon annan dödat.
 local function KillText(own, all, verb)
-  verb = verb or "dödat"
+  verb = verb or FKL"dödat"
   local mine = own and Denom(own) or 0
   local shared = all.players > (own and 1 or 0)
-  if mine > 0 and shared then return string.format("du har %s %d · droprate från delad data", verb, mine) end
-  if mine > 0 then return string.format("du har %s %d", verb, mine) end
-  return "droprate från delad data"
+  if mine > 0 and shared then return string.format(FKL"du har %s %d · droprate från delad data", verb, mine) end
+  if mine > 0 then return string.format(FKL"du har %s %d", verb, mine) end
+  return FKL"droprate från delad data"
 end
 
 -- "(3)" = hur många gånger DU fått saken (andras antal visas inte)
@@ -1103,6 +1105,7 @@ local function ItemIcon(itemID)
 end
 
 local function AddUnitLines(tt, unit)
+  if not FK_On("drops") then return end
   if not unit or UnitIsPlayer(unit) then return end
   -- Din target visas redan i target-rutan: visa inte samma sak två gånger
   if DL.box and DL.box:IsShown() and UnitIsUnit(unit, "target") then return end
@@ -1114,7 +1117,7 @@ local function AddUnitLines(tt, unit)
   tt:AddLine("|cff66ccffDropLog:|r " .. KillText(own, all))
   local value, coins = ValuePer(all)
   if value > 0 then
-    tt:AddLine(string.format("  Värde ≈ %s per kill |cff999999(varav pengar %s)|r", Money(value), Money(coins)), 1, 0.82, 0)
+    tt:AddLine(string.format(FKL"  Värde ≈ %s per kill |cff999999(varav pengar %s)|r", Money(value), Money(coins)), 1, 0.82, 0)
   end
   local xpText = XPText(own)
   if xpText then tt:AddLine("  " .. xpText, 0.6, 0.4, 1) end
@@ -1128,7 +1131,7 @@ local function AddUnitLines(tt, unit)
       tt:AddDoubleLine("  " .. ItemLabel(e.id, e.rec), Pct(e.rec.n, d) .. OwnCount(own, e.id), 1, 1, 1, 1, 1, 1)
     end
     if #list > 6 then
-      tt:AddLine(string.format("  … +%d till · släpp Shift för hela listan", #list - 6), 0.6, 0.6, 0.6)
+      tt:AddLine(string.format(FKL"  … +%d till · släpp Shift för hela listan", #list - 6), 0.6, 0.6, 0.6)
     end
   else
     -- Standard: hela listan med ikon, vendor/AH-pris och var
@@ -1139,13 +1142,13 @@ local function AddUnitLines(tt, unit)
         Pct(e.rec.n, d) .. OwnCount(own, e.id) .. PriceText(e.id), 1, 1, 1, 1, 1, 1)
     end
     if #list > maxRows then
-      tt:AddLine(string.format("  … +%d till (/droplog)", #list - maxRows), 0.6, 0.6, 0.6)
+      tt:AddLine(string.format(FKL"  … +%d till (/droplog)", #list - maxRows), 0.6, 0.6, 0.6)
     end
     local zone = TopZone(own, all)
-    if zone then tt:AddLine("  Vanligast i: " .. MapName(zone), 0.8, 0.8, 0.8) end
+    if zone then tt:AddLine(FKL"  Vanligast i: " .. MapName(zone), 0.8, 0.8, 0.8) end
     local last = all.last
     if last and last[2] then
-      tt:AddLine(string.format("  Senast: %s %.1f, %.1f", MapName(last[1]), last[2], last[3]), 0.8, 0.8, 0.8)
+      tt:AddLine(string.format(FKL"  Senast: %s %.1f, %.1f", MapName(last[1]), last[2], last[3]), 0.8, 0.8, 0.8)
     end
     local charXP = CharXPText()
     if charXP then tt:AddLine("  " .. charXP, 0.6, 0.4, 1) end
@@ -1154,6 +1157,7 @@ local function AddUnitLines(tt, unit)
 end
 
 local function AddItemLines(tt, itemID)
+  if not FK_On("drops") then return end
   if not itemID then return end
   BuildItemIndex()
   local keys = itemIndex[itemID]
@@ -1166,14 +1170,14 @@ local function AddItemLines(tt, itemID)
     list[#list + 1] = { all = all, own = own, n = n, d = d, rate = d > 0 and n / d or 0 }
   end
   table.sort(list, function(a, b) return a.rate > b.rate end)
-  tt:AddLine("|cff66ccffDropLog:|r var man får den")
+  tt:AddLine(FKL"|cff66ccffDropLog:|r var man får den")
   for i = 1, math.min(5, #list) do
     local e = list[i]
     local zone = e.all.last and (" |cff999999" .. MapName(e.all.last[1]) .. "|r") or ""
     tt:AddDoubleLine("  " .. (e.all.name or "?") .. (KIND_LABEL[e.all.kind] or "") .. zone,
       Pct(e.n, e.d) .. OwnCount(e.own, itemID), 1, 1, 1, 1, 1, 1)
   end
-  if #list > 5 then tt:AddLine(string.format("  … +%d källor till", #list - 5), 0.6, 0.6, 0.6) end
+  if #list > 5 then tt:AddLine(string.format(FKL"  … +%d källor till", #list - 5), 0.6, 0.6, 0.6) end
   tt:Show()
 end
 
@@ -1236,8 +1240,8 @@ local function BuildText(filter)
   local out = {}
   for _, r in ipairs(rows) do
     local own, all, d = r.own, r.all, Denom(r.all)
-    local killText = KillText(own, all, all.kind == "mob" and "dödat" or "öppnat")
-    local per = all.kind == "mob" and "kill" or "öppning"
+    local killText = KillText(own, all, all.kind == "mob" and FKL"dödat" or FKL"öppnat")
+    local per = all.kind == "mob" and "kill" or FKL"öppning"
     local value = r.value > 0 and string.format("  |cffffd100≈ %s/%s|r", Money(r.value), per) or ""
     out[#out + 1] = string.format("|cffffd100%s|r%s  |cff999999%s · %s|r%s",
       all.name or r.key, KIND_LABEL[all.kind] or "", killText, MapName(TopZone(own, all)), value)
@@ -1256,13 +1260,13 @@ local function BuildText(filter)
     end
     if own and not r.only and next(own.gather) then
       for itemID, g in pairs(own.gather) do
-        out[#out + 1] = string.format("   |cff88aa88samlat:|r %s  %d ggr, %d st", ItemLabel(itemID, g), g.n, g.q)
+        out[#out + 1] = string.format(FKL"   |cff88aa88samlat:|r %s  %d ggr, %d st", ItemLabel(itemID, g), g.n, g.q)
       end
     end
     out[#out + 1] = " "
   end
   if #out == 0 then
-    out[1] = (filter == "") and "Inget loggat än. Döda och loota något!" or "Inga träffar."
+    out[1] = (filter == "") and FKL"Inget loggat än. Döda och loota något!" or FKL"Inga träffar."
   end
   return table.concat(out, "\n")
 end
@@ -1322,11 +1326,11 @@ local function CreateWindow()
   local mapBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   mapBtn:SetSize(110, 22)
   mapBtn:SetPoint("RIGHT", sortBtn, "LEFT", -6, 0)
-  mapBtn:SetText("Visa på karta")
+  mapBtn:SetText(FKL"Visa på karta")
   mapBtn:SetScript("OnClick", function()
     local text = strtrim(search:GetText() or "")
     if text == "" then
-      Print("Skriv en mob, kista eller item i sökrutan först.")
+      Print(FKL"Skriv en mob, kista eller item i sökrutan först.")
     else
       DL.ShowOnMap(text)
     end
@@ -1360,9 +1364,9 @@ function DL.Refresh()
   if not f then return end
   local peers = 0
   for _ in pairs(db.peers) do peers = peers + 1 end
-  f.hint:SetText(string.format("Sök mob, kista eller item · %d andra · synk %s%s",
-    peers, db.sync and "på" or "av", Auctionator and "" or " · inget Auctionator"))
-  f.sortBtn:SetText(db.sortValue and "Sortera: värde" or "Sortera: antal")
+  f.hint:SetText(string.format(FKL"Sök mob, kista eller item · %d andra · synk %s%s",
+    peers, db.sync and FKL"på" or FKL"av", Auctionator and "" or FKL" · inget Auctionator"))
+  f.sortBtn:SetText(db.sortValue and FKL"Sortera: värde" or FKL"Sortera: antal")
   f.text:SetText(BuildText(f.search:GetText()))
   f.child:SetHeight(f.text:GetStringHeight() + 10)
 end
@@ -1412,12 +1416,12 @@ local function Waypoint(query)
       end
     end
   end
-  if not best then Print("Hittade ingen plats för \"" .. query .. "\".") return end
+  if not best then Print(FKL"Hittade ingen plats för \"" .. query .. "\".") return end
   local mapID, x, y = best.p[1], best.p[2], best.p[3]
-  Print(string.format("%s från %s: %s %.1f, %.1f", best.label, best.from or "?", MapName(mapID), x, y))
+  Print(string.format(FKL"%s från %s: %s %.1f, %.1f", best.label, best.from or "?", MapName(mapID), x, y))
   if C_Map.CanSetUserWaypointOnMap and C_Map.CanSetUserWaypointOnMap(mapID) and UiMapPoint then
     C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, x / 100, y / 100))
-    Print("Kartnål satt.")
+    Print(FKL"Kartnål satt.")
   end
 end
 
@@ -1491,8 +1495,8 @@ local function PinOnEnter(self)
   GameTooltip:AddLine(i.label)
   GameTooltip:AddLine(i.from or "?", 1, 1, 1)
   GameTooltip:AddLine(string.format("%s %.1f, %.1f", MapName(i.m), i.x, i.y), 0.6, 0.6, 0.6)
-  if i.when then GameTooltip:AddLine(date("%Y-%m-%d %H:%M", i.when), 0.6, 0.6, 0.6) end
-  if not i.own then GameTooltip:AddLine("Annan spelares senaste plats", 1, 0.82, 0) end
+  if i.when then GameTooltip:AddLine(date(FKL"%Y-%m-%d %H:%M", i.when), 0.6, 0.6, 0.6) end
+  if not i.own then GameTooltip:AddLine(FKL"Annan spelares senaste plats", 1, 0.82, 0) end
   GameTooltip:Show()
 end
 
@@ -1517,6 +1521,7 @@ function DL.RefreshMapPins()
     pinPool[#pinPool + 1] = p
   end
   wipe(pins)
+  if not FK_On("drops") then return end
   local filter = db.mapFilter
   if not filter or not WorldMapFrame:IsShown() then
     mapStatus:SetText("")
@@ -1543,7 +1548,7 @@ function DL.RefreshMapPins()
       pins[#pins + 1] = p
     end
   end
-  mapStatus:SetText(string.format("DropLog: \"%s\" – %d punkter här (%d totalt) · /droplog karta av",
+  mapStatus:SetText(string.format(FKL"DropLog: \"%s\" – %d punkter här (%d totalt) · /droplog karta av",
     filter, #pins, #all))
 end
 
@@ -1564,7 +1569,7 @@ function DL.ShowOnMap(filter)
   if filter == "" then
     db.mapFilter = nil
     if mapReady then DL.RefreshMapPins() end
-    Print("Kartpinnar avstängda.")
+    Print(FKL"Kartpinnar avstängda.")
     return
   end
   db.mapFilter = filter
@@ -1574,7 +1579,7 @@ function DL.ShowOnMap(filter)
     if counts[pt.m] > bestN then best, bestN = pt.m, counts[pt.m] end
   end
   if not best then
-    Print("Inga sparade platser för \"" .. filter .. "\".")
+    Print(FKL"Inga sparade platser för \"" .. filter .. "\".")
     return
   end
   DL.InitMap()
@@ -1676,8 +1681,9 @@ local function CreateTargetBox()
   return f
 end
 
+function DL_UpdateTargetBoxSafe() if DL.UpdateTargetBox then DL.UpdateTargetBox() end end
 function DL.UpdateTargetBox()
-  if not db or not db.targetBox then
+  if not db or not db.targetBox or not FK_On("drops") then
     if DL.box then DL.box:Hide() end
     return
   end
@@ -1700,7 +1706,7 @@ function DL.UpdateTargetBox()
 
   local list = all.players > 0 and SortedItems(all) or {}
   if all.players == 0 then
-    f.sub:SetText("Inget loggat än – döda och loota så fylls rutan.")
+    f.sub:SetText(FKL"Inget loggat än – döda och loota så fylls rutan.")
   else
     local value = ValuePer(all)
     local valueText = value > 0 and (" · ≈ " .. Money(value) .. "/kill") or ""
@@ -1729,7 +1735,7 @@ function DL.UpdateTargetBox()
   f.more:ClearAllPoints()
   if #list > BOX_ROWS then
     f.more:SetPoint("TOPLEFT", f.sub, "BOTTOMLEFT", 0, -4 - shown * 16 - 2)
-    f.more:SetText(string.format("+%d till · /droplog %s", #list - BOX_ROWS, all.name or ""))
+    f.more:SetText(string.format(FKL"+%d till · /droplog %s", #list - BOX_ROWS, all.name or ""))
     f.more:Show()
     height = height + 14
   else
@@ -1816,17 +1822,17 @@ local function SessLines(s)
   local best, vendor = SessValue(s)
   local lines = {}
   lines[#lines + 1] = string.format("%s  %s",
-    s.running and "|cff55ff55KÖR|r" or "|cffffaa00PAUSAD|r", Clock(sec))
-  lines[#lines + 1] = string.format("Kills: |cffffffff%d|r  (%d/h)", s.killCount, PerHour(s.killCount, sec))
-  lines[#lines + 1] = string.format("Loot: %s » |cffffd100%s/h|r", Money(best), Money(PerHour(best, sec)))
-  lines[#lines + 1] = string.format("|cff999999  vendorvärde %s/h · varav pengar %s|r",
+    s.running and FKL"|cff55ff55KÖR|r" or "|cffffaa00PAUSAD|r", Clock(sec))
+  lines[#lines + 1] = string.format(FKL"Kills: |cffffffff%d|r  (%d/h)", s.killCount, PerHour(s.killCount, sec))
+  lines[#lines + 1] = string.format(FKL"Loot: %s » |cffffd100%s/h|r", Money(best), Money(PerHour(best, sec)))
+  lines[#lines + 1] = string.format(FKL"|cff999999  vendorvärde %s/h · varav pengar %s|r",
     Money(PerHour(vendor, sec)), Money(s.money))
   if not AtMaxLevel() then
     local xph = PerHour(s.xp, sec)
     local left = UnitXPMax("player") - UnitXP("player")
-    local eta = xph > 0 and string.format(" · nivå %d om %s", UnitLevel("player") + 1,
+    local eta = xph > 0 and string.format(FKL" · nivå %d om %s", UnitLevel("player") + 1,
       Clock(left / xph * 3600)) or ""
-    lines[#lines + 1] = string.format("|cff9966ffXP: %d » %d/h%s|r", s.xp, xph, eta)
+    lines[#lines + 1] = string.format(FKL"|cff9966ffXP: %d » %d/h%s|r", s.xp, xph, eta)
   end
   -- mest dödade och mest värdefulla item
   local topKill, topN = nil, 0
@@ -1838,8 +1844,8 @@ local function SessLines(s)
     local v = it.q * BestPrice(itemID)
     if v > topV then topItem, topV = it.link or ItemLabel(itemID), v end
   end
-  if topKill then lines[#lines + 1] = string.format("Mest: %s ×%d", topKill, topN) end
-  if topItem then lines[#lines + 1] = string.format("Bäst: %s (%s)", topItem, Money(topV)) end
+  if topKill then lines[#lines + 1] = string.format(FKL"Mest: %s ×%d", topKill, topN) end
+  if topItem then lines[#lines + 1] = string.format(FKL"Bäst: %s (%s)", topItem, Money(topV)) end
   return lines
 end
 
@@ -1874,7 +1880,7 @@ local function CreateSessionWindow()
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   title:SetPoint("TOPLEFT", 10, -9)
-  title:SetText("Farmsession")
+  title:SetText(FKL"Farmsession")
 
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetSize(22, 22)
@@ -1899,7 +1905,7 @@ local function CreateSessionWindow()
   f.btnB = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.btnB:SetSize(110, 20)
   f.btnB:SetPoint("BOTTOMRIGHT", -10, 8)
-  f.btnB:SetText("Avsluta")
+  f.btnB:SetText(FKL"Avsluta")
   f.btnB:SetScript("OnClick", function() DL.SessionStop() end)
 
   f:Hide()
@@ -1912,11 +1918,11 @@ function DL.SessionRefresh()
   local s = Sess()
   if s then
     f.text:SetText(table.concat(SessLines(s), "\n"))
-    f.btnA:SetText(s.running and "Paus" or "Fortsätt")
+    f.btnA:SetText(s.running and FKL"Paus" or FKL"Fortsätt")
     f.btnB:Enable()
   else
-    f.text:SetText("Ingen session igång.\n\nStarta när du börjar farma, så räknas\nguld, XP och kills per timme.")
-    f.btnA:SetText("Starta")
+    f.text:SetText(FKL"Ingen session igång.\n\nStarta när du börjar farma, så räknas\nguld, XP och kills per timme.")
+    f.btnA:SetText(FKL"Starta")
     f.btnB:Disable()
   end
   f:SetHeight(f.text:GetStringHeight() + 62)
@@ -1929,10 +1935,10 @@ function DL.SessionShow()
 end
 
 function DL.SessionStart()
-  if Sess() then Print("En session är redan igång.") return end
+  if Sess() then Print(FKL"En session är redan igång.") return end
   db.session = { started = time(), startedAt = time(), lastSeen = time(), acc = 0, running = true,
     killCount = 0, kills = {}, items = {}, money = 0, xp = 0, zones = {} }
-  Print("Farmsession startad.")
+  Print(FKL"Farmsession startad.")
   DL.SessionShow()
 end
 
@@ -1971,19 +1977,19 @@ function DL.SessionStop()
   while #db.sessions > MAX_SESSIONS do table.remove(db.sessions) end
   db.session = nil
 
-  Print(string.format("Session klar: %s i %s · %d kills · loot %s (%s/h) · XP %d (%d/h)",
+  Print(string.format(FKL"Session klar: %s i %s · %d kills · loot %s (%s/h) · XP %d (%d/h)",
     Clock(sec), MapName(zone), summary.kills, Money(best), Money(PerHour(best, sec)),
     summary.xp, PerHour(summary.xp, sec)))
   DL.SessionRefresh()
 end
 
 function DL.SessionHistory()
-  if #db.sessions == 0 then Print("Inga sparade sessioner än.") return end
-  Print("Senaste sessioner:")
+  if #db.sessions == 0 then Print(FKL"Inga sparade sessioner än.") return end
+  Print(FKL"Senaste sessioner:")
   for i = 1, math.min(8, #db.sessions) do
     local h = db.sessions[i]
-    Print(string.format("%s · %s (nv %d) · %s · %s/h · %d XP/h · %s",
-      date("%m-%d %H:%M", h.date), MapName(h.zone), h.level or 0, Clock(h.sec),
+    Print(string.format(FKL"%s · %s (nv %d) · %s · %s/h · %d XP/h · %s",
+      date(FKL"%m-%d %H:%M", h.date), MapName(h.zone), h.level or 0, Clock(h.sec),
       Money(PerHour(h.value, h.sec)), PerHour(h.xp, h.sec), h.top or "-"))
   end
   -- Bästa zon per timme (guld) bland sparade sessioner
@@ -1999,9 +2005,9 @@ function DL.SessionHistory()
   for mapID, z in pairs(zones) do list[#list + 1] = { mapID = mapID, gph = PerHour(z.value, z.sec), xph = PerHour(z.xp, z.sec) } end
   table.sort(list, function(a, b) return a.gph > b.gph end)
   if #list > 1 then
-    Print("Bästa farmzoner (guld/h):")
+    Print(FKL"Bästa farmzoner (guld/h):")
     for i = 1, math.min(3, #list) do
-      Print(string.format("  %d) %s – %s/h, %d XP/h", i, MapName(list[i].mapID), Money(list[i].gph), list[i].xph))
+      Print(string.format(FKL"  %d) %s – %s/h, %d XP/h", i, MapName(list[i].mapID), Money(list[i].gph), list[i].xph))
     end
   end
 end
@@ -2041,13 +2047,13 @@ SlashCmdList.DROPLOG = function(msg)
     if rest == "reset" then
       db.boxPos = nil
       if DL.box then DL.box:Hide() DL.box = nil end
-      Print("Rutans position återställd.")
+      Print(FKL"Rutans position återställd.")
     elseif rest == "av" or rest == "off" then
       db.targetBox = false
-      Print("Target-rutan avstängd.")
+      Print(FKL"Target-rutan avstängd.")
     else
       db.targetBox = true
-      Print("Target-rutan på. Dra i den för att flytta.")
+      Print(FKL"Target-rutan på. Dra i den för att flytta.")
     end
     DL.UpdateTargetBox()
   elseif cmd == "vaska" or cmd == "väska" or cmd == "bag" then
@@ -2056,8 +2062,8 @@ SlashCmdList.DROPLOG = function(msg)
       bagHi.active = false
       ApplyBagHighlights()
     end
-    Print(db.bagHelp and "Väskhjälpen på: billigaste sakerna markeras när väskan är full."
-      or "Väskhjälpen avstängd.")
+    Print(db.bagHelp and FKL"Väskhjälpen på: billigaste sakerna markeras när väskan är full."
+      or FKL"Väskhjälpen avstängd.")
   elseif cmd == "session" or cmd == "farm" then
     rest = rest:lower()
     if rest == "start" then DL.SessionStart()
@@ -2073,36 +2079,36 @@ SlashCmdList.DROPLOG = function(msg)
     if rest == "av" or rest == "off" then
       db.sync = false
       wipe(queue)
-      Print("Synk avstängd.")
+      Print(FKL"Synk avstängd.")
     elseif rest == "glom" then
       wipe(db.peers)
       itemIndexDirty = true
-      Print("Andras data raderad.")
+      Print(FKL"Andras data raderad.")
     else
       db.sync = true
       wipe(replied)
       SendHello()
-      Print("Synk på. Frågar guild/grupp efter data…")
+      Print(FKL"Synk på. Frågar guild/grupp efter data…")
     end
   elseif cmd == "reset" then
     if rest == "ja" then
       DropLogDB = nil
       ReloadUI()
     else
-      Print("Skriv |cffffffff/droplog reset ja|r för att radera ALL data.")
+      Print(FKL"Skriv |cffffffff/droplog reset ja|r för att radera ALL data.")
     end
   elseif cmd == "hjalp" or cmd == "help" then
-    Print("/guide – guiden med allt som finns och alla kommandon")
-    Print("/droplog – öppna/stäng fönstret")
-    Print("/droplog <sök> – öppna med sökning (mob, kista/nod eller item)")
-    Print("/droplog karta <sök> – visa alla platser på världskartan (grön = du, gul = andra)")
-    Print("/droplog karta av – ta bort pinnarna")
-    Print("/droplog ruta [av|reset] – rutan vid target: slå på/av eller flytta tillbaka")
-    Print("/droplog vaska [av] – markera billigaste sakerna när väskan är full")
-    Print("/farm – visa/dölj farmsessionen · /farm start|paus|fortsätt|stopp|historik")
-    Print("/droplog vag <item> – kartnål där itemet droppat")
-    Print("/droplog synk [av|glom] – synka med guild/grupp, stäng av, eller glöm andras data")
-    Print("/droplog reset ja – radera all data")
+    Print(FKL"/guide – guiden med allt som finns och alla kommandon")
+    Print(FKL"/droplog – öppna/stäng fönstret")
+    Print(FKL"/droplog <sök> – öppna med sökning (mob, kista/nod eller item)")
+    Print(FKL"/droplog karta <sök> – visa alla platser på världskartan (grön = du, gul = andra)")
+    Print(FKL"/droplog karta av – ta bort pinnarna")
+    Print(FKL"/droplog ruta [av|reset] – rutan vid target: slå på/av eller flytta tillbaka")
+    Print(FKL"/droplog vaska [av] – markera billigaste sakerna när väskan är full")
+    Print(FKL"/farm – visa/dölj farmsessionen · /farm start|paus|fortsätt|stopp|historik")
+    Print(FKL"/droplog vag <item> – kartnål där itemet droppat")
+    Print(FKL"/droplog synk [av|glom] – synka med guild/grupp, stäng av, eller glöm andras data")
+    Print(FKL"/droplog reset ja – radera all data")
   elseif msg ~= "" then
     DL.Toggle(msg)
   else
@@ -2141,11 +2147,17 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:SetScript("OnEvent", function(self, event, ...)
+  -- Drops avstängt i menyn: logga ingenting (låsta items och väskhjälp fungerar ändå)
+  if not FK_On("drops") and not (event == "ADDON_LOADED" or event == "BAG_UPDATE_DELAYED"
+      or event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" or event == "MODIFIER_STATE_CHANGED"
+      or event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN") then return end
   if event == "ADDON_LOADED" then
     local name = ...
     if name == "Blizzard_WorldMap" and db then DL.InitMap() end
     if name ~= ADDON then return end
     InitDB()
+    -- äldre versioner sparade bara chatthistorikens av-läge
+    if DropLogDB.chatHistoryOff then FK_SetOn("chat", false) end
     DL.InitMap()   -- om kartan redan är laddad
     Prune()
     HookTooltips()
@@ -2196,9 +2208,9 @@ ev:SetScript("OnEvent", function(self, event, ...)
     -- Felsökning: vad spelet stoppade (visas i chatten och sparas)
     local addon, func = ...
     if addon == ADDON then
-      db.lastBlocked = { func = tostring(func), t = date("%Y-%m-%d %H:%M"), combat = InCombatLockdown() }
-      Print("|cffff5555Blockerat:|r " .. tostring(func) .. (InCombatLockdown() and " (i strid)" or "") ..
-        " - skicka den har raden till Claude.")
+      db.lastBlocked = { func = tostring(func), t = date(FKL"%Y-%m-%d %H:%M"), combat = InCombatLockdown() }
+      Print(FKL"|cffff5555Blockerat:|r " .. tostring(func) .. (InCombatLockdown() and FKL" (i strid)" or "") ..
+        FKL" - skicka den har raden till Claude.")
     end
   elseif event == "LOOT_CLOSED" then
     lootHandled = false
