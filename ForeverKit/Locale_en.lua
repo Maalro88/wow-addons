@@ -190,6 +190,7 @@ E["Dina passiva förmågor (spellbook och talanger) som procar – vad triggar d
 E["Dina procs"] = "Your procs"
 E["Dina två första abilities i varje fight. Längst stapel = snabbast kills."] = "Your first two abilities in each fight. Longest bar = fastest kills."
 E["Dra rutan dit du vill – skriv /fl flytta för att låsa"] = "Drag the box where you want it – type /fl flytta to lock"
+E["Dra: flytta knappen runt minikartan"] = "Drag: move the button around the minimap"
 E["DropLog – drops och värde|r\n\n"] = "DropLog – drops and value|r\n\n"
 E["DropLog: \"%s\" – %d punkter här (%d totalt) · /droplog karta av"] = "DropLog: \"%s\" – %d points here (%d total) · /droplog karta av"
 E["DropLog|r loggar vad som droppar och var, vad det är värt och hur många kills du behöver till nästa nivå. Här finns också kart-HUD:en och låsta items.\n\n"] = "DropLog|r logs what drops and where, what it's worth and how many kills you need to the next level. It also has the map HUD and locked items.\n\n"

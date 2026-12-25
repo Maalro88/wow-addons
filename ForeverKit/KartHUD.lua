@@ -223,7 +223,7 @@ local function Reapply()
 end
 
 ------------------------------------------------------------------------
--- Knapp vid minikartan (klick = visa/dölj, Shift + dra = flytta)
+-- Knapp vid minikartan (klick = visa/dölj, dra = flytta runt kanten)
 ------------------------------------------------------------------------
 function HUD.UpdateButton()
   if not button then return end
@@ -233,40 +233,66 @@ end
 
 local function CreateButton()
   local b = CreateFrame("Button", "KartHUDButton", UIParent)
-  b:SetSize(28, 28)
+  -- samma utseende som spelets egna runda knappar vid minikartan
+  b:SetSize(31, 31)
   b:SetFrameStrata("MEDIUM")
+  b:SetFrameLevel(8)
   b:SetMovable(true)
   b:SetClampedToScreen(true)
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   b:RegisterForDrag("LeftButton")
 
+  b.glow = b:CreateTexture(nil, "BACKGROUND", nil, -1)
+  b.glow:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+  b.glow:SetVertexColor(0.4, 0.87, 0.67, 0.7)
+  b.glow:SetSize(26, 26)
+  b.glow:SetPoint("TOPLEFT", 3, -3)
+  local bg = b:CreateTexture(nil, "BACKGROUND")
+  bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+  bg:SetSize(20, 20)
+  bg:SetPoint("TOPLEFT", 7, -5)
   b.icon = b:CreateTexture(nil, "ARTWORK")
   b.icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
-  b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  b.icon:SetPoint("TOPLEFT", 4, -4)
-  b.icon:SetPoint("BOTTOMRIGHT", -4, 4)
+  b.icon:SetSize(18, 18)
+  b.icon:SetPoint("TOPLEFT", 7, -6)
+  if b.icon.SetMask then
+    b.icon:SetMask("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+  else
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  end
   local ring = b:CreateTexture(nil, "OVERLAY")
   ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-  ring:SetSize(48, 48)
-  ring:SetPoint("TOPLEFT", -1, 1)
-  b.glow = b:CreateTexture(nil, "BACKGROUND")
-  b.glow:SetColorTexture(0.4, 0.87, 0.67, 0.6)
-  b.glow:SetPoint("TOPLEFT", 2, -2)
-  b.glow:SetPoint("BOTTOMRIGHT", -2, 2)
+  ring:SetSize(53, 53)
+  ring:SetPoint("TOPLEFT")
   b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
-  -- Startplats: nedre vänstra kanten av minikartan, eller där du flyttade den
+  -- plats: på minikartans kant (vinkel), som de andra knapparna. Knappen ankras
+  -- mot skärmen så den står kvar när HUD:en flyttar kartan till mitten.
   local c = Cfg()
-  if c.btnPos then
-    b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", c.btnPos[1], c.btnPos[2])
+  local function PlaceAtAngle(deg)
+    local mx, my = Minimap:GetCenter()
+    if not mx then return end
+    local s = Minimap:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local r = (Minimap:GetWidth() / 2 + 10) * s
+    local a = math.rad(deg)
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", mx * s + math.cos(a) * r, my * s + math.sin(a) * r)
+  end
+  b.PlaceAtAngle = PlaceAtAngle
+  if c.btnAngle then
+    PlaceAtAngle(c.btnAngle)
   else
-    b:SetPoint("CENTER", Minimap, "BOTTOMLEFT", 8, 8)
-    -- frikoppla från minikartan så att knappen står kvar när kartan flyttas till mitten
-    local x, y = b:GetCenter()
-    if x then
-      b:ClearAllPoints()
-      b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
-    end
+    PlaceAtAngle(225)
+  end
+  -- dra runt kanten (Shift behövs inte längre, som spelets egna knappar)
+  b:SetScript("OnUpdate", nil)
+  b.dragUpdate = function(self)
+    local mx, my = Minimap:GetCenter()
+    local cx, cy = GetCursorPosition()
+    local es = Minimap:GetEffectiveScale()
+    local deg = math.deg(math.atan2(cy / es - my, cx / es - mx))
+    c.btnAngle, c.btnPos = deg, nil
+    PlaceAtAngle(deg)
   end
 
   b:SetScript("OnClick", function(_, mouse)
@@ -276,18 +302,17 @@ local function CreateButton()
       HUD.Toggle()
     end
   end)
-  b:SetScript("OnDragStart", function(self) if IsShiftKeyDown() then self:StartMoving() end end)
-  b:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
-    local x, y = self:GetCenter()
-    Cfg().btnPos = { x, y }
+  b:SetScript("OnDragStart", function(self)
+    if HUD.IsActive() then return end           -- kartan står i mitten: vänta tills HUD:en är av
+    self:SetScript("OnUpdate", self.dragUpdate)
   end)
+  b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
   b:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:AddLine("KartHUD")
     GameTooltip:AddLine(FKL"Klick: stor genomskinlig karta mitt på skärmen", 1, 1, 1)
     GameTooltip:AddLine(FKL"Högerklick: guiden (allt som finns och hur det används)", 1, 1, 1)
-    GameTooltip:AddLine(FKL"Shift + dra: flytta knappen", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine(FKL"Dra: flytta knappen runt minikartan", 0.7, 0.7, 0.7)
     GameTooltip:AddLine(FKL"/hud hjälp – genomskinlighet, storlek, rotation", 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
@@ -372,7 +397,7 @@ SlashCmdList.KARTHUD = function(msg)
     end
     Print(FKL"Tips: håll musen över en blå linje och skriv /fstack – då syns vilken ram som ritar den.")
   elseif cmd == "knapp" then
-    c.btnPos = nil
+    c.btnPos, c.btnAngle = nil, nil
     if button then button:Hide() button = nil end
     CreateButton()
     Print(FKL"Knappen är tillbaka vid minikartan.")

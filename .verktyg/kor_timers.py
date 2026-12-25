@@ -109,6 +109,8 @@ GetComboPoints = function() return 3 end
 bit = { band = function(a, b) return 0 end, bor = function(a, b) return 0 end, rshift = function(a) return 0 end, lshift = function(a) return 0 end }
 GetBindingAction = function() return "" end
 IsInRaid = function() return false end
+GetCursorPosition = function() return 100, 100 end
+GetBindingKey = function() return "SHIFT-N" end
 SetOverrideBindingClick = function() end
 ClearOverrideBindings = function() end
 UnitStat = function() return 0 end
