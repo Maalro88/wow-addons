@@ -393,6 +393,7 @@
 "Shift + dra: flytta knappen": "Shift + drag: move the button",
 "Shift+N används redan till \\\"%s\\\" – välj en tangent i Esc » Key Bindings » AddOns » KartHUD, eller använd knappen vid minikartan.": "Shift+N is already used for \\\"%s\\\" – pick a key in Esc » Key Bindings » AddOns » KartHUD, or use the minimap button.",
 "Shift+N eller /hud – visa/dölj": "Shift+N or /hud – show/hide",
+"Shift+N visar/döljer kart-HUD:en igen.": "Shift+N shows/hides the map HUD again.",
 "Shift+N visar/döljer kart-HUD:en.": "Shift+N shows/hides the map HUD.",
 "Siffrorna är tooltipens värden. Crit, resist, rustning och missar kan ändra den verkliga skadan – FightLogs andra flikar mäter vad som faktiskt fungerar.": "Numbers are tooltip values. Crit, resists, armor and misses can change actual damage – FightLog's other tabs measure what really works.",
 "Skada per ": "Damage per ",

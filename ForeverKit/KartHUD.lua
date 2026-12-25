@@ -140,7 +140,7 @@ local function Enable()
   -- Masken styr vad av terrängen som ritas. Forever verkar strunta i SetAlpha för
   -- terrängen, så på 0 % används en helt genomskinlig mask: ingen terräng alls.
   if c.alpha <= 0 then
-    Minimap:SetMaskTexture("Interface\\AddOns\\DropLog\\media\\empty")
+    Minimap:SetMaskTexture("Interface\\AddOns\\ForeverKit\\media\\empty")
   else
     Minimap:SetMaskTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")   -- rund kant
   end
@@ -299,7 +299,7 @@ end
 ------------------------------------------------------------------------
 -- /hud
 ------------------------------------------------------------------------
-BINDING_HEADER_KARTHUD = FKL"KartHUD (DropLog)"
+BINDING_HEADER_KARTHUD = "KartHUD (ForeverKit)"
 BINDING_NAME_KARTHUD_TOGGLE = FKL"Visa/dölj kart-HUD"
 
 SLASH_KARTHUD1 = "/hud"
@@ -521,6 +521,13 @@ ev:SetScript("OnEvent", function(_, event)
     if not FK_On("hud") then HUD.SetEnabled(false) end
     -- Shift+N som tangent, en gång (sedan bestämmer du själv i Key Bindings)
     local c = Cfg()
+    -- hade KartHUD Shift+N tidigare men tangenten tappades (t.ex. vid bytet till
+    -- ForeverKit, då åtgärden saknades en stund): ta tillbaka den
+    if c.keySet and not InCombatLockdown() and GetBindingKey and not GetBindingKey("KARTHUD_TOGGLE") then
+      SetBinding("SHIFT-N", "KARTHUD_TOGGLE")
+      SaveBindings(GetCurrentBindingSet())
+      Print(FKL"Shift+N visar/döljer kart-HUD:en igen.")
+    end
     if not c.keySet and not InCombatLockdown() then
       local key = FKL"SHIFT-N"
       local before = GetBindingAction(key)

@@ -4,7 +4,7 @@
 ## Notes-svSE: Stridsrådgivare, ramar, namnplattor, kompassbar, hälsobågar, lootlogg, kart-HUD med mera för WoW: Forever. Varje del kan slås av och på. /fk
 ## Author: Robin
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
-## Version: 2.0.3
+## Version: 2.0.4
 ## OptionalDeps: Auctionator
 ## SavedVariables: DropLogDB, FightLogDB
 
