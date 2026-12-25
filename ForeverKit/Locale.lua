@@ -18,12 +18,61 @@ function FKL(s)
   return s
 end
 
+-- Omladdning: Forever blockerar ReloadUI() från addons. En säker knapp som kör
+-- /reload fungerar (ett klick, eller Enter medan rutan är uppe).
+local reloadFrame
+function FK_Reload(text)
+  if InCombatLockdown() then
+    DEFAULT_CHAT_FRAME:AddMessage("|cffff8844ForeverKit:|r " .. (FK_LANG == "sv" and "skriv /reload efter striden." or "type /reload after combat."))
+    return
+  end
+  if not reloadFrame then
+    local f = CreateFrame("Frame", "ForeverKitReloadFrame", UIParent, "BackdropTemplate")
+    f:SetSize(320, 96)
+    f:SetPoint("CENTER", 0, 120)
+    f:SetFrameStrata("DIALOG")
+    if f.SetBackdrop then
+      f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+      f:SetBackdropColor(0.06, 0.06, 0.08, 0.96)
+      f:SetBackdropBorderColor(1, 0.53, 0.27, 0.9)
+    end
+    f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.text:SetPoint("TOP", 0, -14)
+    f.text:SetWidth(296)
+    local b = CreateFrame("Button", "ForeverKitReloadButton", f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    b:SetSize(140, 24)
+    b:SetPoint("BOTTOMLEFT", 16, 14)
+    b:SetAttribute("type", "macro")
+    b:SetAttribute("macrotext", "/reload")
+    b:RegisterForClicks("AnyUp", "AnyDown")
+    f.ok = b
+    local c = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    c:SetSize(140, 24)
+    c:SetPoint("BOTTOMRIGHT", -16, 14)
+    c:SetScript("OnClick", function() f:Hide() end)
+    f.cancel = c
+    f:SetScript("OnShow", function(self)
+      if not InCombatLockdown() then SetOverrideBindingClick(self, true, "ENTER", "ForeverKitReloadButton", "LeftButton") end
+    end)
+    f:SetScript("OnHide", function(self)
+      if not InCombatLockdown() then ClearOverrideBindings(self) end
+    end)
+    reloadFrame = f
+  end
+  local sv = FK_LANG == "sv"
+  reloadFrame.text:SetText((text and (text .. "\n") or "") .. (sv and "Ladda om gränssnittet nu?" or "Reload the interface now?"))
+  reloadFrame.ok:SetText(sv and "Ladda om (Enter)" or "Reload (Enter)")
+  reloadFrame.cancel:SetText(sv and "Senare" or "Later")
+  reloadFrame:Hide()
+  reloadFrame:Show()
+end
+
 function FK_SetLanguage(l)
   if l ~= "sv" then l = "en" end
   DropLogDB = DropLogDB or {}
   DropLogDB.lang = l
   if C_CVar and C_CVar.SetCVar then pcall(C_CVar.SetCVar, CVAR, l) end
-  ReloadUI()
+  FK_Reload(l == "sv" and "Språket blir Svenska efter omladdning." or "The language becomes English after reloading.")
 end
 
 -- Reserv om kontoinställningen inte fungerar: läs språket från sparad data.

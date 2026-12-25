@@ -27,7 +27,7 @@ local replied = {}            -- [avsändare] = true, fått full data av oss
 local KIND_LABEL = { mob = "", obj = " |cff88aa88[kista/nod]|r", fish = " |cff6699cc[fiske]|r" }
 
 local function Print(msg)
-  DEFAULT_CHAT_FRAME:AddMessage("|cff66ccffDropLog:|r " .. tostring(msg))
+  DEFAULT_CHAT_FRAME:AddMessage("|cffff8844ForeverKit:|r " .. tostring(msg))
 end
 
 ------------------------------------------------------------------------
@@ -2093,7 +2093,7 @@ SlashCmdList.DROPLOG = function(msg)
   elseif cmd == "reset" then
     if rest == "ja" then
       DropLogDB = nil
-      ReloadUI()
+      FK_Reload()
     else
       Print(FKL"Skriv |cffffffff/droplog reset ja|r för att radera ALL data.")
     end

@@ -3635,7 +3635,7 @@ end
 StaticPopupDialogs["FIGHTLOG_RESET"] = {
   text = FKL"Radera ALLA sparade fights i FightLog? Det går inte att ångra.",
   button1 = YES, button2 = NO,
-  OnAccept = function() FightLogDB = nil ReloadUI() end,
+  OnAccept = function() FightLogDB = nil FK_Reload() end,
   timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
 
@@ -4432,7 +4432,7 @@ SlashCmdList.FIGHTLOG = function(msg)
     Print(db.chat and FKL"Sammanfattning efter varje fight: på." or FKL"Sammanfattning efter varje fight: av.")
   elseif msg == "reset ja" then
     FightLogDB = nil
-    ReloadUI()
+    FK_Reload()
   elseif msg == "reset" then
     Print(FKL"Skriv |cffffffff/fl reset ja|r för att radera alla fights.")
   elseif msg == "hjalp" or msg == "help" then

@@ -109,6 +109,8 @@ GetComboPoints = function() return 3 end
 bit = { band = function(a, b) return 0 end, bor = function(a, b) return 0 end, rshift = function(a) return 0 end, lshift = function(a) return 0 end }
 GetBindingAction = function() return "" end
 IsInRaid = function() return false end
+SetOverrideBindingClick = function() end
+ClearOverrideBindings = function() end
 UnitStat = function() return 0 end
 GetNumGroupMembers = function() return 0 end
 C_ChatInfo = { RegisterAddonMessagePrefix = function() return true end, SendAddonMessage = function() end }
