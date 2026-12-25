@@ -3,7 +3,8 @@
 ## Notes: Combat advisor, unit frames, nameplates, compass bar, health arcs, loot log, map HUD and more for WoW: Forever. Every part can be turned on or off. /fk
 ## Notes-svSE: Stridsrådgivare, ramar, namnplattor, kompassbar, hälsobågar, lootlogg, kart-HUD med mera för WoW: Forever. Varje del kan slås av och på. /fk
 ## Author: Robin
-## Version: 2.0.2
+## IconTexture: Interface\Icons\INV_Misc_Map_01
+## Version: 2.0.3
 ## OptionalDeps: Auctionator
 ## SavedVariables: DropLogDB, FightLogDB
 
