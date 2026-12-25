@@ -98,3 +98,29 @@ function FK_SetOn(key, on)
   DropLogDB.mods = DropLogDB.mods or {}
   DropLogDB.mods[key] = on and true or false
 end
+
+-- Typsnitt med reserv för andra alfabet: spelarnamn på ryska, koreanska eller
+-- kinesiska blev rutor (□□□) med spelets vanliga typsnitt. En "font family"
+-- väljer rätt typsnitt per tecken, som spelets egna texter gör.
+local families = {}
+function FK_SetFont(fs, size, flags)
+  flags = flags or ""
+  local key = size .. flags
+  local fam = families[key]
+  if fam == nil then
+    fam = false
+    if CreateFontFamily then
+      local function M(alphabet, file) return { alphabet = alphabet, file = file, height = size, flags = flags } end
+      local ok, obj = pcall(CreateFontFamily, "ForeverKitFont" .. size .. flags:gsub("%W", ""), {
+        M("roman", STANDARD_TEXT_FONT),
+        M("russian", "Fonts\\FRIZQT___CYR.TTF"),
+        M("korean", "Fonts\\2002.TTF"),
+        M("simplifiedchinese", "Fonts\\ARKai_T.ttf"),
+        M("traditionalchinese", "Fonts\\blei00d.TTF"),
+      })
+      if ok and obj then fam = obj end
+    end
+    families[key] = fam
+  end
+  if fam then fs:SetFontObject(fam) else fs:SetFont(STANDARD_TEXT_FONT, size, flags) end
+end

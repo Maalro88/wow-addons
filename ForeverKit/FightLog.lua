@@ -4552,10 +4552,10 @@ local function PlateFrame(plate)
     b.border:SetPoint("BOTTOMRIGHT", 1, -1)
     b.border:SetColorTexture(0, 0, 0, 0.9)
     b.time = b:CreateFontString(nil, "OVERLAY")
-    b.time:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    FK_SetFont(b.time, 10, "OUTLINE")
     b.time:SetPoint("CENTER", b, "BOTTOM", 0, 1)
     b.count = b:CreateFontString(nil, "OVERLAY")
-    b.count:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    FK_SetFont(b.count, 10, "OUTLINE")
     b.count:SetPoint("TOPRIGHT", b, "TOPRIGHT", 2, 2)
     b.count:SetTextColor(1, 0.85, 0.2)
     f.icons[i] = b
@@ -4712,9 +4712,9 @@ local function StyleFrame(plate)
   Round(f, f.portrait, 26)
   f.portrait:SetPoint("CENTER", f.ring, "CENTER")
   f.name = f:CreateFontString(nil, "OVERLAY")
-  f.name:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+  FK_SetFont(f.name, 11, "OUTLINE")
   f.level = f:CreateFontString(nil, "OVERLAY")
-  f.level:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+  FK_SetFont(f.level, 9, "OUTLINE")
   f.hp = CreateFrame("StatusBar", nil, f)
   f.hp:SetSize(128, 6)
   f.hp:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
@@ -4810,7 +4810,7 @@ function FL.StylePlate(unit, plate, combo)
   local isT = UnitIsUnit(unit, "target")
   if not f.range then
     f.range = f:CreateFontString(nil, "OVERLAY")
-    f.range:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    FK_SetFont(f.range, 10, "OUTLINE")
   end
   -- samma rad som i target-ramen: kombopoäng längst ut, sedan räckvidden
   local opp = f.mirror and "LEFT" or "RIGHT"
@@ -5070,7 +5070,7 @@ local function CreateCompass()
   f.dirs = {}
   for i, d in ipairs({ "N", FKL"V", "S", FKL"Ö" }) do
     local fs = f:CreateFontString(nil, "OVERLAY")
-    fs:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+    FK_SetFont(fs, 11, "OUTLINE")
     fs:SetText(d)
     fs:SetTextColor(d == "N" and 1 or 0.85, d == "N" and 0.3 or 0.85, d == "N" and 0.3 or 0.85)
     f.dirs[i] = { fs = fs, angle = (i - 1) * math.pi / 2 }   -- N = 0, V = 90°, S = 180°, Ö = 270° (moturs)
@@ -5081,7 +5081,7 @@ local function CreateCompass()
     if deg % 90 ~= 0 then
       local fs = f:CreateFontString(nil, "OVERLAY")
       local inter = ({ [45] = FKL"NO", [135] = FKL"SO", [225] = FKL"SV", [315] = FKL"NV" })[deg]
-      fs:SetFont(STANDARD_TEXT_FONT, inter and 10 or 8, "OUTLINE")
+      FK_SetFont(fs, inter and 10 or 8, "OUTLINE")
       fs:SetText(inter or tostring(deg))
       f.degs[#f.degs + 1] = { fs = fs, angle = math.rad(360 - deg), inter = inter }
     end
@@ -5091,14 +5091,14 @@ local function CreateCompass()
   -- quests
   f.quests = {}
   f.questText = f:CreateFontString(nil, "OVERLAY")
-  f.questText:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  FK_SetFont(f.questText, 10, "OUTLINE")
   f.questText:SetTextColor(1, 0.82, 0.2)
   -- kartnål
   f.pin = f:CreateTexture(nil, "OVERLAY", nil, 5)
   f.pin:SetTexture("Interface\\Minimap\\Tracking\\None")
   f.pin:SetSize(16, 16)
   f.pinText = f:CreateFontString(nil, "OVERLAY")
-  f.pinText:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+  FK_SetFont(f.pinText, 9, "OUTLINE")
   f.pinText:SetPoint("TOP", f.pin, "BOTTOM", 0, 0)
   f.pinText:SetTextColor(1, 0.85, 0.3)
   -- target
@@ -5109,9 +5109,9 @@ local function CreateCompass()
   f.glow:SetBlendMode("ADD")
   f.glow:SetSize(40, 40)
   f.name = f:CreateFontString(nil, "OVERLAY")
-  f.name:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  FK_SetFont(f.name, 10, "OUTLINE")
   f.hint = f:CreateFontString(nil, "OVERLAY")
-  f.hint:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+  FK_SetFont(f.hint, 10, "OUTLINE")
   f.hint:SetPoint("TOP", f, "BOTTOM", 0, -8)
   -- pil till targeten (upp = rakt fram) med avstånd under
   f.arrow = f:CreateTexture(nil, "OVERLAY")
@@ -5120,7 +5120,7 @@ local function CreateCompass()
   f.arrow:SetSize(34, 34)
   f.arrow:SetPoint("TOP", f, "BOTTOM", 0, -22)
   f.dist = f:CreateFontString(nil, "OVERLAY")
-  f.dist:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+  FK_SetFont(f.dist, 12, "OUTLINE")
   f.dist:SetPoint("TOP", f, "BOTTOM", 0, -58)
   f:Hide()
   return f
@@ -5483,7 +5483,7 @@ local function Marks(f, key, n)
   for i = 1, n do
     if not f[key][i] then
       local fs = f:CreateFontString(nil, "OVERLAY")
-      fs:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+      FK_SetFont(fs, 12, "OUTLINE")
       f[key][i] = fs
     end
   end
@@ -5537,7 +5537,7 @@ local function CreateArcs()
   bag.icon:SetAllPoints()
   bag.icon:SetTexture("Interface\\Buttons\\Button-Backpack-Up")
   bag.count = bag:CreateFontString(nil, "OVERLAY")
-  bag.count:SetFont(STANDARD_TEXT_FONT, 13, "OUTLINE")
+  FK_SetFont(bag.count, 13, "OUTLINE")
   bag.count:SetPoint("TOP", bag, "BOTTOM", 0, -1)
   bag:RegisterForClicks("LeftButtonUp")
   bag:SetScript("OnClick", function() if ToggleAllBags then ToggleAllBags() end end)
@@ -5834,19 +5834,19 @@ local function UnitRow(parent, unit, small)
 
   -- namn, barer, siffror
   r.name = r:CreateFontString(nil, "OVERLAY")
-  r.name:SetFont(STANDARD_TEXT_FONT, small and 10 or 13, "OUTLINE")
+  FK_SetFont(r.name, small and 10 or 13, "OUTLINE")
   r.level = r:CreateFontString(nil, "OVERLAY")
-  r.level:SetFont(STANDARD_TEXT_FONT, small and 8 or 10, "OUTLINE")
+  FK_SetFont(r.level, small and 8 or 10, "OUTLINE")
   r.pw = Bar(r, BW, small and 3 or 4, POWER_COLOR[0])
   r.hp = Bar(r, BW, small and 7 or 10, HP_COLOR)
   r.text = r:CreateFontString(nil, "OVERLAY")
-  r.text:SetFont(STANDARD_TEXT_FONT, small and 8 or 9, "OUTLINE")
+  FK_SetFont(r.text, small and 8 or 9, "OUTLINE")
   r.text:SetTextColor(0.8, 0.8, 0.85)
   r.P, r.small = P, small
   -- kombopoäng (Rogue, Druid i Cat Form) – bara i target-ramen
   if unit == "target" then
     r.range = r:CreateFontString(nil, "OVERLAY")
-    r.range:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+    FK_SetFont(r.range, 11, "OUTLINE")
     r.combo = {}
     for i = 1, 5 do
       local t = r:CreateTexture(nil, "OVERLAY")
