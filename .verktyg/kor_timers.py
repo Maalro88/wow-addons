@@ -251,6 +251,12 @@ drive = L.eval(r'''function()
       end
     end
   end
+  -- 3c) steg-för-steg-guiden: alla steg, och att ingen kryssruta saknas
+  try("guiden", function()
+    local miss, n = FK_SetupMissing()
+    if miss ~= "" then error("guiden saknar: " .. miss) end
+    for i = 0, n + 1 do FK_ShowSetup(i) end
+  end)
   -- 4) OnUpdate-skript
   for _, s in ipairs(SCRIPTS) do
     if s.s == "OnUpdate" then try("OnUpdate", s.fn, s.f, 0.1) end

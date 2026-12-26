@@ -234,6 +234,11 @@ local function Create()
   cb:Hide()
   cb:SetScript("OnClick", function(self) DropLogDB.guideHide = self:GetChecked() and true or false end)
   f.cb = cb
+  local sb = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  sb:SetSize(140, 24)
+  sb:SetPoint("BOTTOMLEFT", 10, 12)
+  sb:SetText(FKL"Steg för steg")
+  sb:SetScript("OnClick", function() f:Hide() FK_ShowSetup() end)
 
   f.next = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.next:SetSize(100, 24)
@@ -262,6 +267,360 @@ SLASH_DROPLOGGUIDE2 = "/dlguide"
 SlashCmdList.DROPLOGGUIDE = function()
   if frame and frame:IsShown() then frame:Hide() else ShowGuide() end
 end
+
+------------------------------------------------------------------------
+-- Steg för steg: går igenom varje del och varje kryssruta, med varför man
+-- vill ha den och vad som händer. Kryssrutorna är desamma som i Inställningar
+-- (hämtas därifrån). Öppnas aldrig av sig själv vid start: bara från /fk
+-- (Inställningar, Delar), guiden, eller första gången en ny spelare skriver /fk.
+------------------------------------------------------------------------
+;(function()
+local STEPS = {
+  { icon = "INV_Misc_Book_11", title = FKL"Rådgivaren",
+    intro = FKL"Hjälper dig att välja rätt knapp i strid. Den trycker aldrig åt dig: du ser förslaget och bestämmer själv.",
+    tip = FKL"Syns på dina egna actionbars när du har en fiende som target.",
+    items = {
+      { "advisor", FKL"Du slipper fundera på vilken attack som är bäst just nu. Bra när du är ny på klassen eller precis lärt dig något nytt." },
+      { "interrupt", FKL"En mob som hinner hela sig gör striden mycket längre. Du får se när det är dags att stoppa den." },
+      { "priority", FKL"Casters och helare gör mest skada på lång sikt, så de bör dö först när du har flera på dig." },
+      { "control", FKL"Står mobben fast på avstånd tar du mindre skada. Gör bara något för klasser som har en rot." },
+      { "chat", FKL"Du ser direkt om fighten gick bättre eller sämre än vanligt. Stäng av om du vill ha en lugnare chatt." },
+    } },
+  { icon = "INV_Misc_PocketWatch_01", title = FKL"Kö-rutan",
+    intro = FKL"En liten ruta nära karaktären, så att du kan ha blicken kvar på striden.",
+    tip = FKL"Shift+högerklick på rutan öppnar dess inställningar. Där kan du också flytta den.", frame = "FightLogQueue",
+    items = {
+      { "queue", FKL"Du ser flera attacker i förväg och kan planera, i stället för att bara se nästa knapp." },
+      { "rangeOnTarget", FKL"Du slipper titta på två ställen för att veta om du står rätt." },
+      { "rangeDots", FKL"Du ser om du når innan du trycker, så du slipper texten om att du är för långt bort." },
+    } },
+  { icon = "Spell_Nature_Regeneration", title = FKL"Buff-barer",
+    intro = FKL"Håller koll på buffarna du själv kan sätta.",
+    tip = FKL"Shift+dra flyttar barerna. Hur tidigt du blir påmind väljer du i Inställningar.", frame = "FightLogBuffBars",
+    items = {
+      { "buffBars", FKL"Det är lätt att missa att en buff gått ut mitt i en strid. En bar syns tydligare än en liten ikon." },
+    } },
+  { icon = "Ability_Hunter_SniperShot", title = FKL"Namnplattor",
+    intro = FKL"Ramarna över huvudena på dem du möter.",
+    tip = FKL"Tryck V i spelet om du inte ser några plattor över fienderna.",
+    items = {
+      { "plateStyle", FKL"Alla ramar ser likadana ut, och du ser snabbt vem som är fiende, neutral och vem du har som target." },
+      { "friendPlates", FKL"Du ser hur andra spelare mår, till exempel om du vill heala eller buffa någon. Stäng av om det blir rörigt i städer." },
+      { "plates", FKL"Du ser på själva fienden när det är dags att avsluta eller lägga om en debuff." },
+    } },
+  { icon = "INV_Misc_Bag_08", title = FKL"Bågar och ryggsäck",
+    intro = FKL"Din hälsa och resurs som bågar runt karaktären.",
+    tip = FKL"Tjocklek, höjd och avstånd ändrar du i Inställningar, Hälsa & party.", frame = "ARCS",
+    items = {
+      { "arcs", FKL"Du ser hälsan utan att titta ner i hörnet av skärmen." },
+      { "arcsAlways", FKL"På om du alltid vill se dem. Av om du vill ha en renare skärm när du bara springer runt.", FKL"På: bågarna syns alltid. Av: bara i strid eller när hälsa eller resurs inte är full." },
+      { "arcPredict", FKL"Du kan avgöra om du behöver heala själv, eller om en heal redan är på väg." },
+      { "arcBag", FKL"Du ser när väskorna håller på att bli fulla innan du missar loot." },
+      { "bagsAtArc", FKL"Allt ligger samlat på ett ställe och du slipper flytta musen till hörnet." },
+    } },
+  { icon = "INV_Shield_06", title = FKL"Spelar-, party- och target-ram",
+    intro = FKL"Ramar i samma stil som resten, i stället för spelets egna.",
+    tip = FKL"Shift+dra flyttar varje ram för sig, utanför strid.", frame = "FightLogUnits",
+    items = {
+      { "unitPanel", FKL"Du har dig själv och partyt samlat, och kan klicka på någon för att till exempel heala." },
+      { "targetFrame", FKL"Du ser direkt om targeten är elite, vilken nivå den har och om den är en fiende." },
+      { "hideBlizz", FKL"Utan den här får du dubbla ramar. Stäng av om du trivs bättre med spelets egna." },
+    } },
+  { icon = "INV_Misc_Spyglass_03", title = FKL"Kompassbaren",
+    intro = FKL"En bar uppe i mitten som visar åt vilket håll saker finns.",
+    tip = FKL"Shift+dra flyttar baren. Shift+högerklick öppnar dess inställningar.", frame = "FightLogCompass",
+    items = {
+      { "compass", FKL"Du hittar tillbaka till targeten eller questet utan att öppna kartan." },
+      { "compassWithHud", FKL"Kartan och kompassen hör ihop när du letar efter något. Då räcker en knapptryckning." },
+      { "compassAlways", FKL"Bra om du navigerar mycket. Annars är skärmen renare utan den.", FKL"På: baren syns hela tiden. Av: den visas när du har en target, slåss eller har en kartnål." },
+      { "distYards", FKL"Spelets spells anges i yards. Välj meter om det känns naturligare.", FKL"På: avstånd visas i yards. Av: i meter." },
+    } },
+  { icon = "INV_Misc_Map_01", title = FKL"Vad kompassen visar",
+    intro = FKL"Välj bara det du har nytta av, så blir baren lättare att läsa.",
+    tip = FKL"Gäller bara när kompassbaren är på.", frame = "FightLogCompass",
+    items = {
+      { "compass_target", FKL"Du vet alltid åt vilket håll targeten är, även när den är bakom dig." },
+      { "compass_names", FKL"Bra när flera mobs står nära varandra. Kan stängas av för en renare bar.", FKL"På: targetens namn står vid baren. Av: bara markören visas." },
+      { "compass_arrow", FKL"Du ser både riktning och ungefär hur långt det är." },
+      { "compass_enemies", FKL"Du märker om du får en till på dig innan det är för sent." },
+      { "compass_quests", FKL"Du kan springa mot questet utan att titta på kartan hela tiden." },
+      { "compass_pin", FKL"Sätt en nål på kartan och följ den som en vägvisare." },
+      { "compass_dirs", FKL"Bra när någon säger att de är norr om dig.", FKL"På: N, Ö, S och V står på baren. Av: de är borta." },
+      { "compass_degrees", FKL"För dig som vill ha exakt riktning. De flesta klarar sig utan." },
+    } },
+  { icon = "INV_Misc_Coin_01", title = FKL"Drops",
+    intro = FKL"Minns vad som droppat, var och hur ofta.",
+    tip = FKL"Ju mer du lootar, desto säkrare blir siffrorna.", frame = "DropLogTargetBox",
+    items = {
+      { "modDrops", FKL"Du ser vad som är värt att farma och vilka mobs som kan droppa det du letar efter." },
+      { "modBox", FKL"Du får veta vad mobben kan droppa innan du slåss. Stäng av rutan om du bara vill ha siffrorna i tooltipen." },
+    } },
+  { icon = "INV_Misc_Map_01", title = FKL"KartHUD",
+    intro = FKL"Kartan stor och genomskinlig mitt på skärmen.",
+    tip = FKL"Shift+N visar och döljer den. Du kan också klicka på knappen vid minikartan.", frame = "KartHUDButton",
+    items = {
+      { "modHud", FKL"Du ser quests, örter och malm runt dig medan du springer, utan att titta i hörnet." },
+    } },
+  { icon = "INV_Misc_Key_03", title = FKL"Låsta items och chatt",
+    intro = FKL"Två små hjälpmedel som sparar dig besvär.",
+    tip = FKL"Alt+högerklick på en sak i väskan låser den. Gör samma sak igen för att låsa upp.",
+    items = {
+      { "modLocks", FKL"Skyddar gear, quest-saker och material du vill spara när du säljer snabbt hos en handlare." },
+      { "modChat", FKL"Du slipper skriva om samma sak, till exempel när du letar grupp." },
+    } },
+  { icon = "Ability_Marksmanship", title = FKL"Tab och macron",
+    intro = FKL"För dig som vill finslipa. Du klarar dig bra utan att röra något här.",
+    tip = FKL"Själva macrona skapar du i Inställningar, Target & macron.",
+    items = {
+      { "tabCritters", FKL"Bara till nytta om du vill kunna markera små djur. Annars tar Tab lätt en kanin i stället för en fiende." },
+      { "macroAuto", FKL"Macron hänger med när du går upp i nivå. Stäng av om du ändrar den för hand, annars skrivs din ändring över." },
+    } },
+}
+local SW, SH = 620, 540
+local ROW_W = SW - 60
+local f, step = nil, 0
+local rows, toggles, order = {}, {}, {}
+
+-- blinkande ram runt delen på skärmen
+local mark
+local function ShowMark(target)
+  if not mark then
+    mark = CreateFrame("Frame", nil, UIParent)
+    mark:SetFrameStrata("TOOLTIP")
+    local function Edge(a, b, w, h)
+      local e = mark:CreateTexture(nil, "OVERLAY")
+      e:SetColorTexture(1, 0.53, 0.27, 1)
+      e:SetPoint(a) e:SetPoint(b)
+      if w then e:SetWidth(w) else e:SetHeight(h) end
+    end
+    Edge("TOPLEFT", "TOPRIGHT", nil, 3)
+    Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 3)
+    Edge("TOPLEFT", "BOTTOMLEFT", 3)
+    Edge("TOPRIGHT", "BOTTOMRIGHT", 3)
+    mark:SetScript("OnUpdate", function(self) self:SetAlpha(0.55 + 0.45 * math.sin(GetTime() * 6)) end)
+  end
+  mark:ClearAllPoints()
+  local ok = pcall(function()
+    mark:SetPoint("TOPLEFT", target, "TOPLEFT", -6, 6)
+    mark:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 6, -6)
+  end)
+  mark:SetShown(ok)
+  return ok
+end
+
+local function StepFrame(s)
+  if not s or not s.frame then return nil end
+  if s.frame == "ARCS" then return ForeverKitSetupAPI and ForeverKitSetupAPI.arcs() end
+  return _G[s.frame]
+end
+
+local function Row(i)
+  local r = rows[i]
+  if r then return r end
+  r = CreateFrame("Frame", nil, f.content)
+  r:SetWidth(ROW_W)
+  r.bg = r:CreateTexture(nil, "BACKGROUND")
+  r.bg:SetAllPoints()
+  r.bg:SetColorTexture(1, 1, 1, 0.04)
+  r.cb = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
+  r.cb:SetSize(28, 28)
+  r.cb:SetPoint("TOPLEFT", 6, -5)
+  r.label = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  r.label:SetPoint("TOPLEFT", 40, -11)
+  r.why = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  r.what = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  for _, fs in ipairs({ r.label, r.why, r.what }) do
+    fs:SetWidth(ROW_W - 54)
+    fs:SetJustifyH("LEFT")
+    fs:SetSpacing(2)
+  end
+  r.why:SetPoint("TOPLEFT", r.label, "BOTTOMLEFT", 0, -6)
+  r.what:SetPoint("TOPLEFT", r.why, "BOTTOMLEFT", 0, -5)
+  rows[i] = r
+  return r
+end
+
+local Paint
+local function FillRow(r, item, y)
+  local tg = toggles[item[1]]
+  local on = tg.get() and true or false
+  r.cb:SetChecked(on)
+  r.cb:SetScript("OnClick", function(self)
+    tg.set(self:GetChecked() and true or false)
+    if ForeverKitSetupAPI then ForeverKitSetupAPI.refresh() end
+    Paint(true)
+  end)
+  -- hela raden är klickbar
+  r.label:SetText(tg.label .. (on and FKL"  |cff66ff77på|r" or FKL"  |cff999999av|r"))
+  r.why:SetText(item[2] and (FKL"|cffffd133Varför:|r " .. item[2]) or "")
+  local what = item[3] or tg.desc
+  r.what:SetText(what and (FKL"|cff66ccffVad som händer:|r " .. what) or "")
+  local h = 11 + r.label:GetStringHeight() + 6 + r.why:GetStringHeight() + 5 + r.what:GetStringHeight() + 10
+  r:SetHeight(h)
+  r.cb:SetHitRectInsets(0, -(ROW_W - 40), 0, -(h - 36))
+  r:ClearAllPoints()
+  r:SetPoint("TOPLEFT", 0, -y)
+  r:Show()
+  return y + h + 6
+end
+
+function Paint(keepScroll)
+  local s = STEPS[step]
+  local last = #STEPS + 1
+  for _, r in ipairs(rows) do r:Hide() end
+  local y = 0
+  if s then
+    f.icon:SetTexture("Interface\\Icons\\" .. s.icon)
+    f.title:SetText(s.title)
+    f.count:SetText(string.format(FKL"Steg %d av %d", step, #STEPS))
+    f.intro:SetText(s.intro .. "\n|cff999999" .. s.tip .. "|r")
+    f.body:SetText("")
+    local n = 0
+    for _, item in ipairs(s.items) do
+      if toggles[item[1]] then
+        n = n + 1
+        y = FillRow(Row(n), item, y)
+      end
+    end
+  elseif step == 0 then
+    f.icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+    f.title:SetText(FKL"Välkommen till ForeverKit")
+    f.count:SetText("")
+    f.intro:SetText(FKL"Vi går igenom varje del, en i taget. Du väljer själv vad du vill ha på skärmen.")
+    f.body:SetText(FKL"Så fungerar det:\n\n1. Varje steg handlar om en del av ForeverKit.\n2. Under varje kryssruta står varför du kan vilja ha den och vad som händer.\n3. Klicka i eller ur. Ändringen sparas och syns direkt.\n4. Visa var pekar ut delen på skärmen.\n\nInget ändras om du bara bläddrar. Du kan stänga när du vill och öppna igen med /fk, Inställningar, Delar.\n\nForeverKit trycker aldrig på något åt dig.")
+    y = f.body:GetStringHeight()
+  else
+    f.icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    f.title:SetText(FKL"Klart!")
+    f.count:SetText("")
+    f.intro:SetText(FKL"Så här ser dina val ut nu. Klicka på Tillbaka om du vill ändra något.")
+    local t = {}
+    for _, st in ipairs(STEPS) do
+      local on, off = {}, {}
+      for _, item in ipairs(st.items) do
+        local tg = toggles[item[1]]
+        if tg then local l = tg.get() and on or off l[#l + 1] = tg.label end
+      end
+      t[#t + 1] = "|cffffd133" .. st.title .. "|r"
+      if #on > 0 then t[#t + 1] = FKL"  |cff66ff77På:|r " .. table.concat(on, ", ") end
+      if #off > 0 then t[#t + 1] = FKL"  |cff999999Av:|r |cff999999" .. table.concat(off, ", ") .. "|r" end
+    end
+    f.body:SetText(table.concat(t, "\n"))
+    y = f.body:GetStringHeight()
+  end
+  f.content:SetHeight(y + 10)
+  if not keepScroll then f.scroll:SetVerticalScroll(0) end
+  f.bar:SetWidth(math.max(1, (SW - 2) * step / last))
+  f.back:SetEnabled(step > 0)
+  f.next:SetText(step == 0 and FKL"Börja" or step == last and FKL"Klar" or FKL"Nästa")
+  f.show:SetShown(s ~= nil and s.frame ~= nil)
+end
+
+local function Create()
+  f = CreateFrame("Frame", "ForeverKitSetup", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  f:SetSize(SW, SH)
+  f:SetPoint("CENTER")
+  f:SetFrameStrata("DIALOG")
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", f.StopMovingOrSizing)
+  if f.SetBackdrop then
+    f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    f:SetBackdropColor(0.06, 0.06, 0.08, 0.97)
+    f:SetBackdropBorderColor(0.3, 0.3, 0.35, 1)
+  end
+  EscCloses(f)
+  CreateFrame("Button", nil, f, "UIPanelCloseButton"):SetPoint("TOPRIGHT", 2, 2)
+  f.bar = f:CreateTexture(nil, "ARTWORK")
+  f.bar:SetColorTexture(1, 0.53, 0.27, 1)
+  f.bar:SetPoint("TOPLEFT", 1, -1)
+  f.bar:SetHeight(3)
+  f.icon = f:CreateTexture(nil, "ARTWORK")
+  f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  f.icon:SetSize(36, 36)
+  f.icon:SetPoint("TOPLEFT", 16, -16)
+  f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  f.title:SetPoint("TOPLEFT", 62, -18)
+  f.count = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.count:SetPoint("TOPRIGHT", -40, -20)
+  f.count:SetTextColor(0.6, 0.6, 0.66)
+  f.intro = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.intro:SetPoint("TOPLEFT", 62, -40)
+  f.intro:SetWidth(SW - 90)
+  f.intro:SetJustifyH("LEFT")
+  f.intro:SetSpacing(2)
+  f.scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+  f.scroll:SetPoint("TOPLEFT", 16, -98)
+  f.scroll:SetPoint("BOTTOMRIGHT", -34, 48)
+  f.content = CreateFrame("Frame", nil, f.scroll)
+  f.content:SetSize(ROW_W, 10)
+  f.scroll:SetScrollChild(f.content)
+  f.body = f.content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  f.body:SetPoint("TOPLEFT")
+  f.body:SetWidth(ROW_W - 10)
+  f.body:SetJustifyH("LEFT")
+  f.body:SetSpacing(4)
+  local function Btn(w, onClick)
+    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    b:SetSize(w, 24)
+    b:SetScript("OnClick", onClick)
+    return b
+  end
+  f.next = Btn(110, function()
+    if step > #STEPS then f:Hide() return end
+    step = step + 1
+    Paint()
+  end)
+  f.next:SetPoint("BOTTOMRIGHT", -12, 12)
+  f.back = Btn(110, function() if step > 0 then step = step - 1 Paint() end end)
+  f.back:SetPoint("RIGHT", f.next, "LEFT", -6, 0)
+  f.back:SetText(FKL"Tillbaka")
+  -- Visa var: göm guiden en stund och markera delen på skärmen
+  f.show = Btn(130, function()
+    local t = StepFrame(STEPS[step])
+    if not t or not t:IsVisible() then
+      f.hint:SetText(FKL"Syns inte just nu. Den är avstängd eller visas bara vid behov, till exempel i strid eller med en target.")
+      return
+    end
+    if not ShowMark(t) then return end
+    f.hint:SetText("")
+    f:Hide()
+    C_Timer.After(4, function() mark:Hide() f:Show() end)
+  end)
+  f.show:SetPoint("BOTTOMLEFT", 12, 12)
+  f.show:SetText(FKL"Visa var")
+  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.hint:SetPoint("LEFT", f.show, "RIGHT", 8, 0)
+  f.hint:SetWidth(SW - 130 - 226 - 50)
+  f.hint:SetJustifyH("LEFT")
+  f.next:HookScript("OnClick", function() f.hint:SetText("") end)
+  f.back:HookScript("OnClick", function() f.hint:SetText("") end)
+  f:Hide()
+end
+
+function FK_ShowSetup(at)
+  if not ForeverKitSetupAPI then return end
+  toggles, order = ForeverKitSetupAPI.toggles()
+  if not f then Create() end
+  step = at or 0
+  f.hint:SetText("")
+  Paint()
+  f:Show()
+end
+
+-- för testet: kryssrutor i Inställningar som guiden saknar
+function FK_SetupMissing()
+  local have, miss = {}, {}
+  for _, s in ipairs(STEPS) do for _, it in ipairs(s.items) do have[it[1]] = true end end
+  local tg, ord = ForeverKitSetupAPI.toggles()
+  for _, k in ipairs(ord) do if not have[k] then miss[#miss + 1] = k end end
+  for k in pairs(have) do if not tg[k] then miss[#miss + 1] = "okänd: " .. k end end
+  return table.concat(miss, ", "), #STEPS
+end
+end)()
 
 -- Vid start: visa guiden (om den inte är avstängd). Är den avstängd men en
 -- ny version har kommit: bara en rad i chatten.

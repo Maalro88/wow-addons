@@ -4039,6 +4039,13 @@ end
 local function SettingsDelar()
   local function DL(key) return function() return FK_On(key) end end
   local function SetDL(key, after) return function(v) FK_SetOn(key, v) if after then after(v) end end end
+  UI.CardStart(nil, GREEN)
+  UI.Button("setup", FKL"Gå igenom steg för steg", function()
+    if FL.frame then FL.frame:Hide() end
+    if FK_ShowSetup then FK_ShowSetup() end
+  end, 240)
+  UI.Small(FKL"Varje del och varje kryssruta förklaras: varför du kan vilja ha den och vad som händer.")
+  UI.CardEnd()
   UI.CardStart(FKL"Strid", ACCENT)
   UI.Toggle("advisor", FKL"Rådgivare", FKL"Föreslår bästa attacken just nu (knappen lyser) och tips efter varje fight.",
     function() return db.advisor ~= false end, function(v) db.advisor = v end)
@@ -4076,6 +4083,31 @@ local SET_RENDER = {
   delar = SettingsDelar,
   strid = SettingsStrid, ko = SettingsKo, fiender = SettingsFiender, halsa = SettingsHalsa,
   kompass = SettingsKompass, target = SettingsTarget, data = SettingsData,
+}
+
+-- Alla kryssrutor som data (för steg-för-steg-guiden): sidorna körs med
+-- UI-funktioner som bara samlar i stället för att rita.
+local function CollectToggles()
+  local out, order, saved = {}, {}, {}
+  local function Noop() end
+  for _, k in ipairs({ "Heading", "CardStart", "CardEnd", "Line", "Small", "Bar", "Button", "Toggle" }) do
+    saved[k] = UI[k]
+    UI[k] = Noop
+  end
+  UI.Toggle = function(key, label, desc, get, set)
+    if out[key] then return end
+    out[key] = { label = FKL(label), desc = FKL(desc), get = get, set = set }
+    order[#order + 1] = key
+  end
+  -- detaljsidorna först: Delar har kortare texter för samma rutor
+  for _, k in ipairs({ "strid", "ko", "fiender", "halsa", "kompass", "target", "delar" }) do pcall(SET_RENDER[k]) end
+  for k, fn in pairs(saved) do UI[k] = fn end
+  return out, order
+end
+ForeverKitSetupAPI = {
+  toggles = CollectToggles,
+  refresh = function() if FL.frame and FL.frame:IsShown() then FL.Refresh() end end,
+  arcs = function() return FL.ArcsFrame and FL.ArcsFrame() end,
 }
 
 local function Render()
@@ -4424,6 +4456,11 @@ function FL.HookSettingsClick(f, cardTitle)
 end
 
 function FL.Toggle()
+  -- ny spelare som skriver /fk för första gången: börja med steg-för-steg-guiden
+  if not db.setupSeen then
+    db.setupSeen = true
+    if #(db.fights or {}) == 0 and FK_ShowSetup then FK_ShowSetup() return end
+  end
   FL.frame = FL.frame or CreateWindow()
   if FL.frame:IsShown() then FL.frame:Hide() return end
   FL.frame:Show()
@@ -5510,6 +5547,7 @@ local function PlaceMarks(f, key, a, b, sign, r, g, bl)
   end
 end
 
+function FL.ArcsFrame() return arcs end
 local function CreateArcs()
   local f = CreateFrame("Frame", nil, UIParent)
   f:SetSize(Radius() * 2 + 40, Radius() * 2)
