@@ -4311,7 +4311,7 @@ local function CreateWindow()
     f.main[j] = b
     mx = mx + w + 6
   end
-  -- Guide (DropLog): öppnas bara härifrån, högerklick på KartHUD-knappen eller /guide
+  -- Guide (DropLog): öppnas bara härifrån, högerklick på KartHUD-knappen eller /fk-g
   if true then
     local gb = TabButton(FKL"|TInterface\\Icons\\INV_Misc_Book_09:16:16:0:0:64:64:5:59:5:59|t  Guide", "GameFontNormalLarge", mx, -42, 30,
       function() if _G.DropLog_ShowGuide then _G.DropLog_ShowGuide() end end)
@@ -4471,7 +4471,6 @@ end
 -- Kommandon
 ------------------------------------------------------------------------
 SLASH_FIGHTLOG1 = "/fk"
-SLASH_FIGHTLOG2 = "/fkit"
 SlashCmdList.FIGHTLOG = function(msg)
   msg = strtrim(msg or ""):lower()
   if msg == "hjälp" then msg = "hjalp" end
@@ -4500,7 +4499,7 @@ SlashCmdList.FIGHTLOG = function(msg)
   elseif msg == "reset" then
     Print(FKL"Skriv |cffffffff/fk reset ja|r för att radera alla fights.")
   elseif msg == "hjalp" or msg == "help" then
-    Print(FKL"/guide – guiden med allt som finns och alla kommandon")
+    Print(FKL"/fk-g – guiden med allt som finns och alla kommandon")
     Print(FKL"/fk – öppna/stäng analysen (Tips, Öppningar, Abilities, Byggen)")
     Print(FKL"/fk tyst – slå av/på raden i chatten efter varje fight")
     Print(FKL"/fk rad – slå av/på spellrådgivaren (bästa knappen lyser)")

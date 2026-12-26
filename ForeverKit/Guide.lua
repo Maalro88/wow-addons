@@ -1,6 +1,6 @@
 ------------------------------------------------------------------------
--- Guide för DropLog + FightLog: öppnas bara när du vill (/fk » Guide, högerklick på KartHUD-knappen, /guide)
--- och med /guide. Sidor till vänster, text till höger.
+-- Guide för DropLog + FightLog: öppnas bara när du vill (/fk » Guide, högerklick på KartHUD-knappen, /fk-g)
+-- och med /fk-g. Sidor till vänster, text till höger.
 ------------------------------------------------------------------------
 local W, H, NAV_W = 640, 460, 150
 local Y, G, O, B, GR = "|cffffd133", "|cff66ff77", "|cffff8844", "|cff66ccff", "|cff999999"
@@ -19,7 +19,8 @@ local PAGES = {
     return Y .. FKL"Välkommen till ForeverKit!|r\n\n" ..
       FKL"Allt i ett: stridsråd, ramar, kompass, drops och karta. Varje del kan slås av och på. Det fungerar för alla klasser.\n\n" ..
       Y .. FKL"Öppna ForeverKit|r\n" ..
-      C("/fk") .. FKL" eller " .. C("/fkit") .. "\n\n" ..
+      C("/fk") .. FKL" – öppna/stäng fönstret\n" ..
+      C("/fk-g") .. FKL" – öppna/stäng guiden\n\n" ..
       FKL"Där finns statistik, tips, inställningar och den här guiden. Under Inställningar, Delar kan du gå igenom allt steg för steg.\n\n" ..
       Y .. FKL"Med musen|r\n" ..
       FKL"Högerklick på kartknappen vid minikartan öppnar guiden. Shift + högerklick på en del på skärmen öppnar dess inställningar.\n\n" ..
@@ -265,7 +266,7 @@ local function ShowGuide(page)
 end
 _G.DropLog_ShowGuide = ShowGuide
 
-SLASH_DROPLOGGUIDE1 = "/guide"
+SLASH_DROPLOGGUIDE1 = "/fk-g"
 SlashCmdList.DROPLOGGUIDE = function()
   if frame and frame:IsShown() then frame:Hide() else ShowGuide() end
 end
@@ -634,5 +635,5 @@ ev:SetScript("OnEvent", function()
   local newVer = DropLogDB.guideVer ~= ver
   DropLogDB.guideVer = ver
   -- inget öppnas av sig självt: guiden finns under /fk (knappen Guide),
-  -- högerklick på KartHUD-knappen vid minikartan och /guide
+  -- högerklick på KartHUD-knappen vid minikartan och /fk-g
 end)

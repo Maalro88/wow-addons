@@ -2098,7 +2098,7 @@ SlashCmdList.DROPLOG = function(msg)
       Print(FKL"Skriv |cffffffff/droplog reset ja|r för att radera ALL data.")
     end
   elseif cmd == "hjalp" or cmd == "help" then
-    Print(FKL"/guide – guiden med allt som finns och alla kommandon")
+    Print(FKL"/fk-g – guiden med allt som finns och alla kommandon")
     Print(FKL"/droplog – öppna/stäng fönstret")
     Print(FKL"/droplog <sök> – öppna med sökning (mob, kista/nod eller item)")
     Print(FKL"/droplog karta <sök> – visa alla platser på världskartan (grön = du, gul = andra)")

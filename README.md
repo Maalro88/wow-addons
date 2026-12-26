@@ -16,7 +16,7 @@ By hand:
 1. Download and unzip the zip file.
 2. Copy the **ForeverKit** folder to `World of Warcraft\_forever_\Interface\AddOns`.
 3. Delete the **DropLog** and **FightLog** folders there if you have them (otherwise everything loads twice).
-4. Start the game. `/fk` opens the window, `/guide` shows everything.
+4. Start the game. `/fk` opens the window, `/fk-g` shows everything.
 
 Your own data (drops, fights, locked items) lives in the game's `WTF` folder and is never touched by an update. When switching from DropLog/FightLog, the .bat file copies it over to ForeverKit.
 
