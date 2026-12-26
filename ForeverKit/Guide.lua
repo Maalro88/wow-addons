@@ -1,5 +1,5 @@
 ------------------------------------------------------------------------
--- Guide för DropLog + FightLog: öppnas bara när du vill (/fl » Guide, högerklick på KartHUD-knappen, /guide)
+-- Guide för DropLog + FightLog: öppnas bara när du vill (/fk » Guide, högerklick på KartHUD-knappen, /guide)
 -- och med /guide. Sidor till vänster, text till höger.
 ------------------------------------------------------------------------
 local W, H, NAV_W = 640, 460, 150
@@ -17,18 +17,21 @@ end
 local PAGES = {
   { title = FKL"Välkommen", text = function()
     return Y .. FKL"Välkommen till ForeverKit!|r\n\n" ..
-      B .. FKL"DropLog|r loggar vad som droppar och var, vad det är värt och hur många kills du behöver till nästa nivå. Här finns också kart-HUD:en och låsta items.\n\n" ..
-      O .. FKL"FightLog|r tittar på dina fights och ger råd: vilken knapp du ska trycka, i vilken ordning, när buffar går ut och när du ska avbryta en caster. Det fungerar för alla klasser.\n\n" ..
-      FKL"Klicka på sidorna till vänster för att se vad allt gör och vilka kommandon som finns.\n\n" ..
-      GR .. FKL"Guiden öppnas aldrig av sig själv. Du hittar den i|r " .. C("/fl") .. GR .. FKL" (knappen Guide uppe till höger), med högerklick på KartHUD-knappen vid minikartan, eller med|r " .. C("/guide") .. GR .. ".|r"
+      FKL"Allt i ett: stridsråd, ramar, kompass, drops och karta. Varje del kan slås av och på. Det fungerar för alla klasser.\n\n" ..
+      Y .. FKL"Öppna ForeverKit|r\n" ..
+      C("/fk") .. FKL" eller " .. C("/fkit") .. "\n\n" ..
+      FKL"Där finns statistik, tips, inställningar och den här guiden. Under Inställningar, Delar kan du gå igenom allt steg för steg.\n\n" ..
+      Y .. FKL"Med musen|r\n" ..
+      FKL"Högerklick på kartknappen vid minikartan öppnar guiden. Shift + högerklick på en del på skärmen öppnar dess inställningar.\n\n" ..
+      GR .. FKL"Klicka på sidorna till vänster för att läsa mer. Guiden öppnas aldrig av sig själv.|r"
   end },
   { title = "DropLog", text = function()
     return B .. FKL"DropLog – drops och värde|r\n\n" ..
       FKL"· Håll musen över en mob eller ett item: tooltipen visar drops, droprate, vendor- och AH-pris (med Auctionator) och var det droppar.\n" ..
       FKL"· Rutan vid din target visar vad mobben droppar, värde per kill och hur många kills till nästa nivå. Dra i rutan för att flytta den.\n" ..
       FKL"· Data delas automatiskt med guild och grupp.\n\n" ..
-      Y .. "Kommandon|r\n" ..
-      C("/droplog") .. " eller " .. C("/dl") .. FKL" – öppna/stäng fönstret\n" ..
+      Y .. FKL"Kommandon|r\n" ..
+      C("/droplog") .. FKL" eller " .. C("/dl") .. FKL" – öppna/stäng fönstret\n" ..
       C(FKL"/dl <sök>") .. FKL" – sök på mob, kista/nod eller item\n" ..
       C(FKL"/dl karta <sök>") .. FKL" – visa platserna på världskartan (grön = du, gul = andra)\n" ..
       C(FKL"/dl karta av") .. FKL" – ta bort pinnarna\n" ..
@@ -36,15 +39,15 @@ local PAGES = {
       C(FKL"/dl ruta") .. " / " .. C(FKL"/dl ruta av") .. " / " .. C(FKL"/dl ruta reset") .. FKL" – target-rutan på, av, tillbaka till sin plats\n" ..
       C(FKL"/dl synk") .. " / " .. C(FKL"/dl synk av") .. " / " .. C(FKL"/dl synk glom") .. FKL" – synk på, av, glöm andras data\n" ..
       C(FKL"/dl reset ja") .. FKL" – radera ALL DropLog-data" ..
-      "\n\n" .. Y .. "Chatthistorik|r\n" ..
+      "\n\n" .. Y .. FKL"Chatthistorik|r\n" ..
       FKL"Allt du skriver i chatten sparas, även efter /reload och utloggning. " .. C(FKL"Pil upp/ner") .. FKL" i chattrutan bläddrar bland det du skrivit.\n" ..
       C("/rl") .. FKL" – ladda om (samma som /reload)\n" ..
       C("/chatthistorik") .. FKL" – antal sparade rader · " .. C(FKL"/chatthistorik rensa") .. " · " .. C(FKL"av") .. " · " .. C(FKL"på")
   end },
   { title = FKL"Farm-session", text = function()
-    return B .. "Farm-session|r\n\n" ..
+    return B .. FKL"Farm-session|r\n\n" ..
       FKL"Mät hur mycket du tjänar per timme: kills, guld, items och XP medan du farmar.\n\n" ..
-      Y .. "Kommandon|r\n" ..
+      Y .. FKL"Kommandon|r\n" ..
       C("/farm") .. FKL" – visa/dölj farm-rutan\n" ..
       C(FKL"/farm start") .. FKL" – starta en ny session\n" ..
       C(FKL"/farm paus") .. " / " .. C(FKL"/farm fortsätt") .. FKL" – pausa och fortsätt\n" ..
@@ -52,10 +55,10 @@ local PAGES = {
       C(FKL"/farm historik") .. FKL" – dina tidigare sessioner"
   end },
   { title = FKL"Kart-HUD", text = function()
-    return B .. "Kart-HUD|r\n\n" ..
+    return B .. FKL"Kart-HUD|r\n\n" ..
       FKL"Minikartan stor mitt på skärmen, genomskinlig, med pilen vid fötterna – så du ser quest-pinnar och noder runt dig utan att titta i hörnet.\n\n" ..
-      Y .. "Kommandon|r\n" ..
-      C(FKL"Shift + N") .. " eller " .. C("/hud") .. FKL" – visa/dölj (eller knappen vid minikartan)\n" ..
+      Y .. FKL"Kommandon|r\n" ..
+      C(FKL"Shift + N") .. FKL" eller " .. C("/hud") .. FKL" – visa/dölj (eller knappen vid minikartan)\n" ..
       C(FKL"/hud alfa 0") .. FKL" – bara pinnarna. Högre värde (t.ex. 30) visar terrängen och ört-/malmprickar\n" ..
       C(FKL"/hud storlek 60") .. FKL" – storlek i % av skärmens höjd (30–100)\n" ..
       C(FKL"/hud rotera") .. FKL" – kartan vrids med dig / norr uppåt\n" ..
@@ -80,15 +83,15 @@ local PAGES = {
       FKL"· Spellrådgivaren tänder den bästa knappen på din actionbar (grön = snabbast, guld = avslutar, lila = håll mobben borta, röd = avbryt).\n" ..
       FKL"· Ordningen räknas ut i förväg från dina knappar, spellbook, gear och talanger – och blir bättre ju mer du slåss.\n" ..
       FKL"· Efter varje fight: en rad i chatten med tid, skada och mana.\n\n" ..
-      Y .. "Kommandon|r\n" ..
-      C("/fl") .. FKL" – öppna analysen (Tips, Former, Öppningar, Abilities, Spells, Passiva, Fiender, Mana, Byggen)\n" ..
-      C(FKL"/fl rad") .. FKL" – slå av/på spellrådgivaren\n" ..
-      C(FKL"/fl ko") .. FKL" – slå av/på kö-rutan\n" ..
-      C(FKL"/fl flytta") .. FKL" – flytta kö-rutan (och buff-barerna)\n" ..
-      C(FKL"/fl tyst") .. FKL" – slå av/på raden i chatten efter varje fight\n" ..
-      C(FKL"/fl cd") .. FKL" – visa vad FightLog vet om dina cooldowns\n" ..
-      C(FKL"/fl reset ja") .. FKL" – radera alla fights\n\n" ..
-      Y .. FKL"Inställningar|r: öppna " .. C("/fl") .. FKL" och klicka på kugghjulet längst till höger bland flikarna. Där slår du av/på allt med en klick."
+      Y .. FKL"Kommandon|r\n" ..
+      C("/fk") .. FKL" – öppna analysen (Tips, Former, Öppningar, Abilities, Spells, Passiva, Fiender, Mana, Byggen)\n" ..
+      C(FKL"/fk rad") .. FKL" – slå av/på spellrådgivaren\n" ..
+      C(FKL"/fk ko") .. FKL" – slå av/på kö-rutan\n" ..
+      C(FKL"/fk flytta") .. FKL" – flytta kö-rutan (och buff-barerna)\n" ..
+      C(FKL"/fk tyst") .. FKL" – slå av/på raden i chatten efter varje fight\n" ..
+      C(FKL"/fk cd") .. FKL" – visa vad FightLog vet om dina cooldowns\n" ..
+      C(FKL"/fk reset ja") .. FKL" – radera alla fights\n\n" ..
+      Y .. FKL"Inställningar|r: öppna " .. C("/fk") .. FKL" och klicka på Inställningar. Under Delar slår du av och på varje del."
   end },
   { title = FKL"Kö-ruta & barer", text = function()
     return O .. FKL"Kö-rutan|r (bredvid karaktären)\n\n" ..
@@ -98,12 +101,12 @@ local PAGES = {
       "· " .. FKL"Prickarna: 1 = nära/melee, 2 = mellan, 3 = max räckvidd. " .. G .. FKL"Grönt|r ok, " .. O .. FKL"orange|r yttersta kanten, |cffff5555rött|r för långt bort. Targetar du en vän visas dina heals och buffar.\n" ..
       FKL"· Påminnelser om buffar som saknas, Seal/Aura (Paladin) och cooldowns att använda.\n\n" ..
       O .. FKL"Hälsa & party|r\n\n" ..
-      FKL"Orange båge till vänster om karaktären = hälsa, båge till höger = mana/rage/energy. Spelarram nere till vänster med partyt staplat ovanför (klick = target). Ställ in i " .. C("/fl") .. FKL" » kugghjulet » Hälsa & party.\n\n" ..
+      FKL"Orange båge till vänster om karaktären = hälsa, båge till höger = mana/rage/energy. Spelarram nere till vänster med partyt staplat ovanför (klick = target). Ställ in i " .. C("/fk") .. FKL" » Inställningar » Hälsa & party.\n\n" ..
       O .. FKL"Kompassbar|r (uppe i mitten)\n\n" ..
-      FKL"Visar var din target är: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Även fiender som slåss mot dig, väderstreck och din kartnål. Välj vad som visas i " .. C("/fl") .. FKL" » kugghjulet » Kompassbar.\n\n" ..
+      FKL"Visar var din target är: mitten = rakt fram, ut mot kanterna = åt sidan, längst ut = bakom dig. Även fiender som slåss mot dig, väderstreck och din kartnål. Välj vad som visas i " .. C("/fk") .. FKL" » Inställningar » Kompassbar.\n\n" ..
       O .. FKL"Över fienderna|r (namnplattorna, tangenten V)\n\n" ..
       FKL"Dina kombopoäng (Rogue, Druid i Cat Form) syns som 5 prickar över din target. Dina egna debuffs – gift, DoTs, roots – syns som ikoner med sekunder kvar över varje fiende.\n\n" ..
-      O .. "Buff-barer|r\n\n" ..
+      O .. FKL"Buff-barer|r\n\n" ..
       FKL"En bar per buff du själv kan sätta. Alla barer är lika långa och fylls från vänster till höger – full röd blinkande bar = " .. Y .. FKL"SÄTT IGEN|r.\n" ..
       C(FKL"Shift + dra") .. FKL" – flytta barerna."
   end },
@@ -116,7 +119,7 @@ local PAGES = {
       FKL"Eller för hand:\n" ..
       FKL"1. Ladda ner zip-filen från " .. C(FKL"github.com/Maalro88/wow-addons") .. FKL" (knappen Code » Download ZIP).\n" ..
       FKL"2. Packa upp den (högerklick » Extrahera alla).\n" ..
-      FKL"3. Kopiera mappen " .. C("ForeverKit") .. " till " .. C(FKL"World of Warcraft\\_forever_\\Interface\\AddOns") .. FKL" och ersätt den gamla.\n" ..
+      FKL"3. Kopiera mappen " .. C("ForeverKit") .. FKL" till " .. C(FKL"World of Warcraft\\_forever_\\Interface\\AddOns") .. FKL" och ersätt den gamla.\n" ..
       FKL"4. Starta om spelet.\n\n" ..
       FKL"Har någon i din guild eller grupp en nyare version säger ForeverKit till i chatten.\n\n" ..
       GR .. FKL"Dina egna data (drops, fights, låsta saker) sparas i spelets WTF-mapp och rörs aldrig av uppdateringen.|r"
@@ -179,7 +182,7 @@ local function Create()
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 14, -12)
-  title:SetText(FKL"|cffff8844ForeverKit|r + |cffff8844FightLog|r  |cffbbbbbb– guide|r")
+  title:SetText(FKL"|cffff8844ForeverKit|r  |cffbbbbbb– guide|r")
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", 2, 2)
 
@@ -263,7 +266,6 @@ end
 _G.DropLog_ShowGuide = ShowGuide
 
 SLASH_DROPLOGGUIDE1 = "/guide"
-SLASH_DROPLOGGUIDE2 = "/dlguide"
 SlashCmdList.DROPLOGGUIDE = function()
   if frame and frame:IsShown() then frame:Hide() else ShowGuide() end
 end
@@ -631,6 +633,6 @@ ev:SetScript("OnEvent", function()
   local ver = Ver("ForeverKit") or ""
   local newVer = DropLogDB.guideVer ~= ver
   DropLogDB.guideVer = ver
-  -- inget öppnas av sig självt: guiden finns under /fl (knappen Guide),
+  -- inget öppnas av sig självt: guiden finns under /fk (knappen Guide),
   -- högerklick på KartHUD-knappen vid minikartan och /guide
 end)

@@ -2351,7 +2351,7 @@ local function CreateQueueFrame()
   f.unlockBg:Hide()
   f.unlockText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.unlockText:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 2)
-  f.unlockText:SetText(FKL"Dra rutan dit du vill – skriv /fl flytta för att låsa")
+  f.unlockText:SetText(FKL"Dra rutan dit du vill – skriv /fk flytta för att låsa")
   f.unlockText:Hide()
   f.lines = {}
   return f
@@ -3330,7 +3330,7 @@ local function RenderSpells()
   UI.CardEnd()
 
   UI.CardStart(FKL"Så tänds knapparna", ACCENT)
-  UI.Line(string.format(FKL"Rådgivaren är %s. Den lyser:", db.advisor and FKL"|cff55ff55på|r" or FKL"|cffff5555av|r (/fl rad)"))
+  UI.Line(string.format(FKL"Rådgivaren är %s. Den lyser:", db.advisor and FKL"|cff55ff55på|r" or FKL"|cffff5555av|r (/fk rad)"))
   for _, k in ipairs({ "fast", "mana", "finish" }) do UI.Line("•  " .. MODE_TEXT[k]) end
   UI.Small(FKL"Avstånd: är mobben långt bort föreslås spells med cast-tid först (helst de med restid), så hinner du casta medan den springer – DoT och instants sparas tills den är nära. När den står vid dig föreslås instants, eftersom casts med cast-tid fördröjs när du blir slagen.")
   UI.Small(FKL"Bara det som går att använda just nu föreslås (form, stance, cooldown, resurs). En DoT som redan sitter räknas bara med sin direkta skada. Finishers föreslås från 4 combo points. \"Nästa slag\"-attacker (Heroic Strike, Maul) räknas bara med bonusen.")
@@ -4031,7 +4031,7 @@ local function SettingsData()
   UI.Line(string.format(FKL"%d fights sparade · %d byggen", #db.fights, db.buildCount or 0), { 0.8, 0.8, 0.85 })
   UI.Button("reset", FKL"Radera alla fights", function() StaticPopup_Show("FIGHTLOG_RESET") end, 160)
   UI.CardEnd()
-  UI.Small(FKL"Kommandon om du vill: /fl rad · /fl ko · /fl flytta · /fl tyst")
+  UI.Small(FKL"Kommandon om du vill: /fk rad · /fk ko · /fk flytta · /fk tyst")
 end
 
 -- Översikt: varje del av ForeverKit kan slås av och på. Avstängd del ritas inte
@@ -4470,13 +4470,11 @@ end
 ------------------------------------------------------------------------
 -- Kommandon
 ------------------------------------------------------------------------
-SLASH_FIGHTLOG1 = "/fl"
-SLASH_FIGHTLOG2 = "/fightlog"
-SLASH_FIGHTLOG3 = "/fk"
-SLASH_FIGHTLOG4 = "/fkit"
-SLASH_FIGHTLOG5 = "/foreverkit"
+SLASH_FIGHTLOG1 = "/fk"
+SLASH_FIGHTLOG2 = "/fkit"
 SlashCmdList.FIGHTLOG = function(msg)
   msg = strtrim(msg or ""):lower()
+  if msg == "hjälp" then msg = "hjalp" end
   if msg == "cd" then
     FL.DebugCooldowns()
   elseif msg == "ko" or msg == "kö" or msg == "queue" then
@@ -4485,7 +4483,7 @@ SlashCmdList.FIGHTLOG = function(msg)
     Print(db.queue and FKL"Kö-rutan på: nästa attack visas nära karaktären." or FKL"Kö-rutan av.")
   elseif msg == "flytta" or msg == "move" then
     local unlocked = FL.ToggleQueueMove()
-    Print(unlocked and FKL"Kö-rutan är upplåst – dra den dit du vill och skriv /fl flytta igen för att låsa."
+    Print(unlocked and FKL"Kö-rutan är upplåst – dra den dit du vill och skriv /fk flytta igen för att låsa."
       or FKL"Kö-rutan är låst.")
   elseif msg == "rad" or msg == "advisor" then
     db.advisor = not db.advisor
@@ -4496,18 +4494,18 @@ SlashCmdList.FIGHTLOG = function(msg)
   elseif msg == "tyst" or msg == "chat" then
     db.chat = not db.chat
     Print(db.chat and FKL"Sammanfattning efter varje fight: på." or FKL"Sammanfattning efter varje fight: av.")
-  elseif msg == "reset ja" then
+  elseif msg == "reset ja" or msg == "reset yes" then
     FightLogDB = nil
     FK_Reload()
   elseif msg == "reset" then
-    Print(FKL"Skriv |cffffffff/fl reset ja|r för att radera alla fights.")
+    Print(FKL"Skriv |cffffffff/fk reset ja|r för att radera alla fights.")
   elseif msg == "hjalp" or msg == "help" then
     Print(FKL"/guide – guiden med allt som finns och alla kommandon")
-    Print(FKL"/fl – öppna/stäng analysen (Tips, Öppningar, Abilities, Byggen)")
-    Print(FKL"/fl tyst – slå av/på raden i chatten efter varje fight")
-    Print(FKL"/fl rad – slå av/på spellrådgivaren (bästa knappen lyser)")
-    Print(FKL"/fl ko – slå av/på kö-rutan (nästa attack nära karaktären) · /fl flytta – flytta den")
-    Print(FKL"/fl reset ja – radera alla fights")
+    Print(FKL"/fk – öppna/stäng analysen (Tips, Öppningar, Abilities, Byggen)")
+    Print(FKL"/fk tyst – slå av/på raden i chatten efter varje fight")
+    Print(FKL"/fk rad – slå av/på spellrådgivaren (bästa knappen lyser)")
+    Print(FKL"/fk ko – slå av/på kö-rutan (nästa attack nära karaktären) · /fk flytta – flytta den")
+    Print(FKL"/fk reset ja – radera alla fights")
   else
     FL.Toggle()
   end
